@@ -86,10 +86,24 @@ class _HtmlDocumentDesignEditorState extends State<HtmlDocumentDesignEditor> {
                         'Use {{field}} anywhere in the HTML. There is no separate placeholder count limit; the entire design must fit within 100 KB. {{items}} and {{record.total}} are required. Empty or unavailable fields render blank. {{record.number}} uses the saved document number, including the invoice or quotation prefix configured in Company settings. Existing document numbers stay unchanged. The logo is included automatically; use {{company.logo}} to position it.',
                       ),
                     ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: SelectableText(
+                        'Seal and signatures: set the images in Company profile → Logo, seal & signatures, and choose which document types carry each one. '
+                        '{{company.signatures}} places the full block (accountant · seal · authorized signatory, with names). '
+                        '{{company.seal}}, {{company.managerSignature}} and {{company.accountantSignature}} place single images; '
+                        '{{company.managerSignatoryName}} and {{company.accountantSignatoryName}} print the names. '
+                        'The …DataUrl fields give the raw image data for your own <img src="…"> tags. '
+                        'If the design uses none of these, the full block is added at the end automatically. '
+                        'They render blank on drafts and when an image is not set or not chosen for this document type. '
+                        'Styling hooks: .document-signatures, .company-seal, .manager-signature, .accountant-signature.',
+                      ),
+                    ),
                     for (final group in htmlPlaceholderGroups.entries)
                       if ([
                         'Layout',
                         'Company and bank details',
+                        'Seal and signatures',
                         'Customer details',
                         widget.store.section
                       ].contains(group.key))
@@ -152,8 +166,11 @@ class _HtmlDocumentDesignEditorState extends State<HtmlDocumentDesignEditor> {
             child: const Text('Import HTML'),
           ),
           LoadingButton.text(
-            onPressed:
-                busy ? null : () => source.text = defaultHtmlDocumentDesign,
+            onPressed: busy
+                ? null
+                : () => source.text = widget.store.section == 'Payroll'
+                    ? defaultPayslipHtmlDesign
+                    : defaultHtmlDocumentDesign,
             child: const Text('Reset source'),
           ),
           LoadingButton.text(

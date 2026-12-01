@@ -27,10 +27,16 @@ class SystemSettingsPanel extends StatelessWidget {
               'Save a document of this type first to preview its design. You can save the design now.',
             );
           }
+          // Prefer an issued document so the preview shows the seal and
+          // signatures; drafts are always rendered unsigned.
+          final issued = records.cast<Map>().where((r) =>
+              '${r['status'] ?? ''}'.toUpperCase() != 'DRAFT' &&
+              !'${r['recordId']}'.startsWith('local_'));
+          final sample = issued.isNotEmpty ? issued.first : records.first;
           return api.recordHtml(
             companyId,
             section,
-            records.first['recordId'],
+            sample['recordId'],
             source: source,
           );
         },

@@ -51,6 +51,19 @@ test('issued documents are auto sealed and signed; drafts and custom placement a
   assert.ok(!renderDocumentHtml(source,'Invoices',{},{sealDataUrl:'https://x.test/s.png'},{},[]).includes('<img'));
 });
 
+test('default designs position the signature block once, before the footer on invoices', () => {
+  const img='data:image/png;base64,iVBORw==';
+  const company={sealDataUrl:img,managerSignatureDataUrl:img};
+  for(const [section,source] of [['Invoices',defaultDesign],['Payroll',defaultPayslipDesign]]) {
+    assert.ok(source.includes('{{company.signatures}}'));
+    validateDesign(source);
+    const html=renderDocumentHtml(source,section,{status:'PAID'},company,{},[]);
+    assert.equal((html.match(/class="document-signatures"/g)||[]).length,1);
+  }
+  const invoice=renderDocumentHtml(defaultDesign,'Invoices',{status:'ISSUED'},company,{},[]);
+  assert.ok(invoice.indexOf('document-signatures')<invoice.indexOf('<footer>'));
+});
+
 test('per document type rules choose seal, manager and accountant signatures', () => {
   const img='data:image/png;base64,iVBORw==';
   const base={sealDataUrl:img,managerSignatureDataUrl:img,accountantSignatureDataUrl:img};

@@ -36,7 +36,20 @@ footer { border-top:1px solid #ddd; margin-top:32px; padding-top:16px; }
 <div>Issue date: {{record.issueDate}}<br>Due / valid until: {{endDate}}<br>Currency: {{record.currency}}</div></div>
 <table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Discount</th><th>VAT %</th><th>Amount</th></tr></thead><tbody>{{items}}</tbody></table>
 <div class="totals">Subtotal: {{record.subtotal}}<br>Discount: {{record.discount}}<br>VAT: {{record.taxAmount}}<h2>Total: {{record.currency}} {{record.total}}</h2></div>
+{{company.signatures}}
 <footer><b>Bank details</b><p>Bank: {{company.bankName}}<br>Account holder: {{company.accountHolder}}<br>Account number: {{company.accountNumber}}<br>IBAN: {{company.iban}}<br>SWIFT: {{company.swift}}</p><b>Notes</b><p>{{record.notes}}</p><b>Terms</b><p>{{record.paymentTerms}}</p></footer>''';
+
+/// Mirrors defaultPayslipDesign in document-design.js.
+const defaultPayslipHtmlDesign = '''<style>
+@page { size:A4; margin:18mm } body { font:14px Arial,sans-serif; color:#202124 }
+header { border-bottom:2px solid #1677ff; padding-bottom:16px } h1 { margin:8px 0 }
+table { width:100%; border-collapse:collapse; margin-top:24px } th,td { padding:12px; border-bottom:1px solid #ddd; text-align:left } th:last-child,td:last-child { text-align:right }
+.net { text-align:right; margin-top:24px; font-size:20px } footer { margin-top:32px }
+</style><header><h2>{{company.name}}</h2>{{company.address}}<h1>{{title}}</h1>Pay period: {{record.month}}</header>
+<h2>{{record.employeeName}}</h2>Employee code: {{record.employeeCode}}<br>Department: {{record.department}}<br>Designation: {{record.designation}}<br>Status: {{record.status}}<br>Currency: {{record.currency}}
+<table><thead><tr><th>Component</th><th>Amount</th></tr></thead><tbody>{{items}}</tbody></table>
+<div class="net">Net pay: {{record.currency}} {{record.total}}</div><footer>Paid date: {{record.paidDate}}<br>Payment reference: {{record.paymentReference}}</footer>
+{{company.signatures}}''';
 
 class HtmlDocumentDesignStore {
   HtmlDocumentDesignStore(this.api, this.companyId, this.section,
