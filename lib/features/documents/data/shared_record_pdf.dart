@@ -101,6 +101,29 @@ Future<Uint8List> sharedRecordPdf(
     logo = await api.document(companyId, profile['logoDocumentId'],
         employee: employee);
   }
+  // A seal or signature that cannot be loaded leaves the document unsigned
+  // instead of blocking the PDF; the logo keeps its strict behaviour.
+  Future<Uint8List?> brandImage(String field) async {
+    final id = '${profile[field] ?? ''}';
+    if (id.isEmpty) return null;
+    try {
+      return await api.document(companyId, id, employee: employee);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  final signatures = DocumentSignatures(
+    seal: await brandImage('sealDocumentId'),
+    manager: await brandImage('managerSignatureDocumentId'),
+    accountant: await brandImage('accountantSignatureDocumentId'),
+    managerName: '${profile['managerSignatoryName'] ?? ''}',
+    accountantName: '${profile['accountantSignatoryName'] ?? ''}',
+  );
+  final signed = !signatures.isEmpty &&
+      '${record['status'] ?? ''}'.toUpperCase() != 'DRAFT' &&
+      record['syncStatus'] != 'PENDING' &&
+      record['syncStatus'] != 'FAILED';
   if (const ['Invoices', 'Quotations'].contains(section)) {
     return kit.InvoiceGenerator.generate(
         data: documentData(
@@ -111,7 +134,8 @@ Future<Uint8List> sharedRecordPdf(
             items: items,
             estimate: record['syncStatus'] == 'PENDING' ||
                 record['syncStatus'] == 'FAILED'),
-        template: BusinessDocumentTemplate(logo: logo));
+        template: BusinessDocumentTemplate(
+            logo: logo, signatures: signed ? signatures : null));
   }
   if (section == 'CreditNotes') {
     final invoice = find(await rows('Invoices'), record['invoiceId']);
@@ -131,7 +155,8 @@ Future<Uint8List> sharedRecordPdf(
         customer: party ?? {},
         items: items,
       ),
-      template: BusinessDocumentTemplate(logo: logo),
+      template: BusinessDocumentTemplate(
+          logo: logo, signatures: signed ? signatures : null),
     );
   }
   final doc = pw.Document();
@@ -292,6 +317,7 @@ Future<Uint8List> sharedRecordPdf(
               padding: const pw.EdgeInsets.only(top: 12),
               child: pw.Text(text(record[key])),
             ),
+        if (signed) signatures.build(),
         pw.SizedBox(height: 16),
         pw.Text(
           'Saved record version ${record['recordVersion']}. Generated ${DateTime.now().toUtc().toIso8601String()}.',

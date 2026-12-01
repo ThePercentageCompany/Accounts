@@ -111,12 +111,31 @@ String renderHtmlDocument({
       : '';
   final hasLogoPlaceholder =
       RegExp(r'\{\{\s*company\.(logo|logoDataUrl)\s*\}\}').hasMatch(source);
+  final signatures = _companySignatures(company, record, escape);
+  final hasSignaturePlaceholder = RegExp(
+    r'\{\{\s*company\.(seal|sealDataUrl|managerSignature|managerSignatureDataUrl|accountantSignature|accountantSignatureDataUrl|signatures)\s*\}\}',
+  ).hasMatch(source);
   final content = (hasLogoPlaceholder ? '' : logo) +
       source.replaceAllMapped(RegExp(r'\{\{([^{}]+)\}\}'), (match) {
         final token = match[1]!.trim();
         if (token == 'company.logo') return logo;
         if (token == 'company.logoDataUrl') {
           return safeLogo ? escape(logoData) : '';
+        }
+        if (token == 'company.signatures') return signatures['block']!;
+        if (token == 'company.seal') return signatures['seal']!;
+        if (token == 'company.managerSignature') return signatures['manager']!;
+        if (token == 'company.accountantSignature') {
+          return signatures['accountant']!;
+        }
+        for (final (name, key) in const [
+          ('seal', 'sealDataUrl'),
+          ('manager', 'managerSignatureDataUrl'),
+          ('accountant', 'accountantSignatureDataUrl'),
+        ]) {
+          if (token == 'company.$key') {
+            return signatures[name]!.isEmpty ? '' : escape(company[key]);
+          }
         }
         if (token == 'items') return rows;
         if (token == 'title') {
@@ -146,13 +165,62 @@ String renderHtmlDocument({
           },
         }[parts[0]]!;
         return money(data[parts[1]]);
-      });
+      }) +
+      (hasSignaturePlaceholder ? '' : signatures['block']!);
   // Designs are exported, never executed inside the signed-in application.
   // Block scripts, network requests, forms and embedded pages in the browser export.
   return '<!doctype html><html><head><meta charset="utf-8">'
       '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'">'
       '<meta name="viewport" content="width=device-width,initial-scale=1">'
       '<title>${escape(record['number'] ?? section)}</title></head><body>$content</body></html>';
+}
+
+/// Mirrors companySignatures in document-design.js. Seal and signatures are
+/// applied to issued documents only; drafts stay unsigned.
+Map<String, String> _companySignatures(
+  Map<String, dynamic> company,
+  Map<String, dynamic> record,
+  String Function(Object?) escape,
+) {
+  const empty = {'seal': '', 'manager': '', 'accountant': '', 'block': ''};
+  if ('${record['status'] ?? ''}'.toUpperCase() == 'DRAFT') return empty;
+  final safe = RegExp(r'^data:image/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$');
+  String image(Object? data, String cls, String alt, String style) =>
+      data is String && safe.hasMatch(data)
+          ? '<img class="$cls" src="$data" alt="${escape(alt)}" style="$style">'
+          : '';
+  const signStyle =
+      'display:block;max-width:180px;max-height:70px;object-fit:contain;margin:0 auto';
+  final seal = image(
+      company['sealDataUrl'],
+      'company-seal',
+      '${company['name'] ?? ''} seal',
+      'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9');
+  final manager = image(company['managerSignatureDataUrl'], 'manager-signature',
+      'Manager signature', signStyle);
+  final accountant = image(company['accountantSignatureDataUrl'],
+      'accountant-signature', 'Accountant signature', signStyle);
+  String cell(String img, String label, Object? name) {
+    if (img.isEmpty) return '';
+    final signer = '${name ?? ''}'.isEmpty ? '' : '${escape(name)}<br>';
+    return '<div style="flex:1;min-width:160px;text-align:center">$img<div style="border-top:1px solid #999;margin-top:6px;padding-top:4px;font-size:12px">$signer$label</div></div>';
+  }
+
+  final cells = [
+    cell(accountant, 'Accountant', company['accountantSignatoryName']),
+    seal.isEmpty
+        ? ''
+        : '<div style="flex:1;min-width:140px;text-align:center">$seal<div style="font-size:12px;padding-top:4px">Company seal</div></div>',
+    cell(manager, 'Authorized signatory', company['managerSignatoryName']),
+  ].join();
+  return {
+    'seal': seal,
+    'manager': manager,
+    'accountant': accountant,
+    'block': cells.isEmpty
+        ? ''
+        : '<div class="document-signatures" style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:40px;page-break-inside:avoid">$cells</div>',
+  };
 }
 
 Future<String> savedRecordHtml(

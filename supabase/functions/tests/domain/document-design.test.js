@@ -31,6 +31,26 @@ test('all document designs embed logos and saved custom designs can position the
   }
 });
 
+test('issued documents are auto sealed and signed; drafts and custom placement are respected', () => {
+  const img='data:image/png;base64,iVBORw==';
+  const company={name:'Co',sealDataUrl:img,managerSignatureDataUrl:img,accountantSignatureDataUrl:img,
+    managerSignatoryName:'M <Boss>',accountantSignatoryName:'A. Count'};
+  const source='{{title}}{{items}}{{record.total}}';
+  for(const section of ['Invoices','Quotations','CreditNotes','Payroll','Receipts']) {
+    const html=renderDocumentHtml(source,section,{status:'ISSUED',total:1},company,{},[]);
+    assert.equal((html.match(/class="document-signatures"/g)||[]).length,1);
+    for(const cls of ['company-seal','manager-signature','accountant-signature'])assert.ok(html.includes(`class="${cls}"`));
+    assert.ok(html.includes('M &lt;Boss&gt;')); assert.ok(html.includes('A. Count'));
+  }
+  assert.ok(!renderDocumentHtml(source,'Invoices',{status:'DRAFT'},company,{},[]).includes('<img class="company-seal"'));
+  const placed=renderDocumentHtml('<aside>{{company.seal}}</aside>'+source,'Invoices',{status:'PAID'},company,{},[]);
+  assert.ok(placed.includes('<aside><img class="company-seal"'));
+  assert.ok(!placed.includes('document-signatures'));
+  const partial=renderDocumentHtml(source,'Invoices',{},{sealDataUrl:img},{},[]);
+  assert.ok(partial.includes('company-seal')&&!partial.includes('manager-signature'));
+  assert.ok(!renderDocumentHtml(source,'Invoices',{},{sealDataUrl:'https://x.test/s.png'},{},[]).includes('<img'));
+});
+
 test('payslip design renders only the selected payroll and employee with authoritative net pay', () => {
   const rows={CompanyProfile:[{recordId:'company',name:'Business',currency:'AED'}],
     Employees:[{recordId:'employee',fullName:'Aisha',employeeCode:'EMP-1',department:'Sales'},

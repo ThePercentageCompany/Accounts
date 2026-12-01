@@ -283,7 +283,7 @@ export class BusinessService {
           409, 'PAYMENT_NOT_AVAILABLE', 'The saved totals need reconciliation before payment.');
         const { state } = await this.registry.read(), actor = this.owner(state, token, companyId, true).owner.id;
         writeValues = await financialPeriodValues(this.records, companyId, tableName, op.recordId, action, old, writeValues, actor, now);
-        for (const field of ['documentId', 'logoDocumentId']) {
+        for (const field of ['documentId', 'logoDocumentId', 'sealDocumentId', 'managerSignatureDocumentId', 'accountantSignatureDocumentId']) {
           if (!Object.hasOwn(values, field) || values[field] === '') continue;
           const document = state.companies[companyId].documents?.[values[field]];
           const targetTable = tableName === 'ExpenseAttachments' ? 'Expenses' : tableName;

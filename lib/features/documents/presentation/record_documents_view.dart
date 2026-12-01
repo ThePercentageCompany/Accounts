@@ -118,8 +118,6 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
   }
 
   String? error;
-  Uint8List? image;
-  String? imageName;
   bool get logo => widget.section == 'CompanyProfile';
   // Generated files carry the document number (INV-2026-000001.pdf); records
   // that are still local-only keep the section and id fallback.
@@ -164,7 +162,6 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
     setState(() {
       busy = true;
       error = null;
-      image = null;
     });
     try {
       await action();
@@ -314,213 +311,610 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
           await _read();
         }
       });
-  Future<void> _open(Map<String, dynamic> doc) => _run(() async {
-        final bytes = doc['_localData'] != null
-            ? base64Decode(doc['_localData'])
-            : await widget.api.document(
-                widget.companyId,
-                doc['documentId'],
-                employee: widget.employee,
-              );
-        if ('${doc['mimeType']}'.startsWith('image/')) {
-          if (mounted) {
-            setState(() {
-              image = bytes;
-              imageName = doc['name'];
-            });
-          }
-        } else {
-          await downloadFile(
-            bytes,
-            filename: doc['name'],
-            mimeType: doc['mimeType'],
-          );
-        }
-      });
-  Future<void> _useLogo(String id) => _run(() async {
-        // Read the current version; the durable update still detects concurrent edits.
-        final data =
-            await widget.api.records(widget.companyId, 'CompanyProfile');
-        final profile = (data['records'] as List).single;
-        await widget.writes!.enqueue(
-          'CompanyProfile',
-          'update',
-          {'logoDocumentId': id},
-          recordId: 'company',
-          expectedVersion: int.parse('${profile['recordVersion']}'),
+  Future<void> _open(Map<String, dynamic> doc) async {
+    Uint8List? preview;
+    await _run(() async {
+      final bytes = doc['_localData'] != null
+          ? base64Decode(doc['_localData'])
+          : await widget.api.document(
+              widget.companyId,
+              doc['documentId'],
+              employee: widget.employee,
+            );
+      if (_isImage(doc)) {
+        preview = bytes;
+      } else {
+        await downloadFile(
+          bytes,
+          filename: doc['name'],
+          mimeType: doc['mimeType'],
         );
-        await widget.writes!.syncInBackground();
-        if (mounted) Navigator.pop(context);
-      });
-  @override
-  Widget build(BuildContext context) => AdaptiveFormDialog(
-        title: Text(logo ? 'Company logo' : 'Record documents'),
-        content: SizedBox(
-          width: 560,
-          height: 440,
-          child: Column(
-            children: [
-              SizedBox(
-                height: 28,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: busy && _hasLoaded
-                      ? const AppActivityIndicator(radius: 8)
-                      : null,
-                ),
-              ),
-              if (error != null) Text(error!),
-              if (htmlDocumentSections.contains(widget.section))
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    LoadingButton.textIcon(
-                      onPressed: busy ? null : _downloadPdf,
-                      icon: const Icon(Icons.download_outlined),
-                      label: const Text('Download PDF'),
-                    ),
-                    if (kIsWeb)
-                      LoadingButton.textIcon(
-                        onPressed: busy ? null : _printDesign,
-                        icon: const Icon(Icons.print_outlined),
-                        label: const Text('Print company design'),
-                      )
-                  ],
-                ),
-              if (widget.section == 'Assets')
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: LoadingButton.textIcon(
-                    onPressed: busy ? null : _downloadPdf,
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
-                    label: const Text('Download PDF'),
-                  ),
-                ),
-              if (!widget.employee &&
-                  htmlDocumentSections.contains(widget.section))
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: PopupMenuButton<String>(
-                    tooltip: 'Export custom HTML',
-                    enabled: !busy,
-                    icon: const Icon(Icons.code),
-                    onSelected: (_) => _exportHtml(),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'export',
-                        child: Text('Export custom HTML'),
+      }
+    });
+    if (preview != null && mounted) {
+      await _showPreview(doc, preview!);
+    }
+  }
+
+  Future<void> _showPreview(Map<String, dynamic> doc, Uint8List bytes) =>
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${doc['name']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Download',
+                        onPressed: () => downloadFile(
+                          bytes,
+                          filename: doc['name'],
+                          mimeType: doc['mimeType'],
+                        ),
+                        icon: const Icon(Icons.download_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Close preview',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close),
                       ),
                     ],
                   ),
                 ),
-              if (widget.uploads != null)
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (const [
-                      'Invoices',
-                      'Quotations',
-                      'CreditNotes',
-                      'Receipts',
-                      'Payroll',
-                      'Assets',
-                    ].contains(widget.section))
-                      LoadingButton.textIcon(
-                        onPressed: busy ? null : _generate,
-                        icon: const Icon(Icons.picture_as_pdf),
-                        label: const Text('Create and attach PDF'),
+                const Divider(height: 1),
+                Flexible(
+                  child: ColoredBox(
+                    color:
+                        Theme.of(context).colorScheme.surfaceContainerHighest,
+                    child: InteractiveViewer(
+                      maxScale: 5,
+                      child: Center(
+                        child: Image.memory(
+                          bytes,
+                          semanticLabel: '${doc['name']}',
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Padding(
+                            padding: EdgeInsets.all(32),
+                            child: Text('Image could not be displayed.'),
+                          ),
+                        ),
                       ),
-                    LoadingButton.icon(
-                      onPressed: busy ? null : _upload,
-                      icon: const Icon(Icons.upload_file),
-                      label: const Text('Upload document'),
                     ),
-                  ],
+                  ),
                 ),
-              if (htmlDocumentSections.contains(widget.section))
-                const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text(kIsWeb
-                        ? 'PDFs are generated on this device. Print company design uses the saved HTML layout.'
-                        : 'PDFs are generated on this device.')),
-              if (!busy && documents.isEmpty && _localDocuments.isEmpty)
-                const Text('No documents attached.'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  static bool _isImage(Map<String, dynamic> doc) =>
+      '${doc['mimeType']}'.startsWith('image/');
+
+  static String _typeLabel(Map<String, dynamic> doc) =>
+      switch ('${doc['mimeType']}') {
+        'application/pdf' => 'PDF',
+        'image/png' => 'PNG image',
+        'image/jpeg' => 'JPEG image',
+        final other when other.contains('/') =>
+          other.split('/').last.toUpperCase(),
+        _ => 'File',
+      };
+
+  static String _sizeLabel(Object? value) {
+    final bytes = int.tryParse('${value ?? ''}');
+    if (bytes == null || bytes < 0) return '';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  /// Company profile image slots applied to generated documents.
+  static const brandingRoles = <(String field, String label, IconData icon)>[
+    ('logoDocumentId', 'Logo', Icons.business_outlined),
+    ('sealDocumentId', 'Company seal', Icons.verified_outlined),
+    ('managerSignatureDocumentId', 'Manager signature', Icons.draw_outlined),
+    (
+      'accountantSignatureDocumentId',
+      'Accountant signature',
+      Icons.edit_note_outlined
+    ),
+  ];
+
+  String _assigned(String field) => '${widget.record[field] ?? ''}';
+
+  /// Sets ([id] non-empty) or clears one branding slot. The dialog closes
+  /// afterwards so the next change starts from the saved profile version.
+  Future<void> _assign(String field, String label, String id) async {
+    var saved = false;
+    await _run(() async {
+      // Read the current version; the durable update still detects concurrent edits.
+      final data = await widget.api.records(widget.companyId, 'CompanyProfile');
+      final profile = (data['records'] as List).single;
+      await widget.writes!.enqueue(
+        'CompanyProfile',
+        'update',
+        {field: id},
+        recordId: 'company',
+        expectedVersion: int.parse('${profile['recordVersion']}'),
+      );
+      await widget.writes!.syncInBackground();
+      saved = true;
+    });
+    if (!saved || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    Navigator.pop(context);
+    messenger?.showSnackBar(SnackBar(
+      content: Text(id.isEmpty ? '$label removed.' : '$label updated.'),
+    ));
+  }
+
+  bool get _canGenerate => const [
+        'Invoices',
+        'Quotations',
+        'CreditNotes',
+        'Receipts',
+        'Payroll',
+        'Assets',
+      ].contains(widget.section);
+
+  bool get _canDownloadPdf =>
+      htmlDocumentSections.contains(widget.section) ||
+      widget.section == 'Assets';
+
+  bool get _canExportHtml =>
+      !widget.employee && htmlDocumentSections.contains(widget.section);
+
+  bool get _canPrint => kIsWeb && htmlDocumentSections.contains(widget.section);
+
+  Widget _errorBanner(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline, color: scheme.onErrorContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                error!,
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              onPressed: () => setState(() => error = null),
+              icon: Icon(Icons.close, size: 18, color: scheme.onErrorContainer),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actions(BuildContext context) {
+    final buttons = <Widget>[
+      if (widget.uploads != null)
+        LoadingButton.icon(
+          onPressed: busy ? null : _upload,
+          icon: const Icon(Icons.upload_file),
+          label: Text(logo ? 'Upload image' : 'Upload document'),
+        ),
+      if (widget.uploads != null && _canGenerate)
+        LoadingButton.outlinedIcon(
+          onPressed: busy ? null : _generate,
+          icon: const Icon(Icons.attach_file),
+          label: const Text('Create and attach PDF'),
+        ),
+      if (_canDownloadPdf)
+        LoadingButton.outlinedIcon(
+          onPressed: busy ? null : _downloadPdf,
+          icon: const Icon(Icons.picture_as_pdf_outlined),
+          label: const Text('Download PDF'),
+        ),
+      if (_canPrint)
+        LoadingButton.outlinedIcon(
+          onPressed: busy ? null : _printDesign,
+          icon: const Icon(Icons.print_outlined),
+          label: const Text('Print'),
+        ),
+      if (_canExportHtml)
+        PopupMenuButton<String>(
+          tooltip: 'More actions',
+          enabled: !busy,
+          icon: const Icon(Icons.more_vert),
+          onSelected: (_) => _exportHtml(),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: 'export',
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.code),
+                title: Text('Export custom HTML'),
+              ),
+            ),
+          ],
+        ),
+    ];
+    if (buttons.isEmpty) return const SizedBox.shrink();
+    final hint = htmlDocumentSections.contains(widget.section)
+        ? (kIsWeb
+            ? 'PDFs are generated on this device. Print uses your saved company HTML design.'
+            : 'PDFs are generated on this device.')
+        : logo
+            ? 'Upload a PNG or JPEG, then choose "Use as" to set it as the logo, seal or a signature.'
+            : 'Attach PDF, PNG or JPEG files to this record.';
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: buttons,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(Icons.info_outline,
+                  size: 16, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 6),
               Expanded(
-                child: _reading && !_hasLoaded && _localDocuments.isEmpty
-                    ? const CenteredLoading(label: 'Loading documents')
-                    : ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        children: [
-                          for (final doc in newestRecordsFirst(
-                              [...documents, ..._localDocuments]))
-                            Card(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                child: ListTile(
-                                  title: Text('${doc['name']}'),
-                                  subtitle: Text(
-                                    '${doc['mimeType']} · ${doc['byteLength']} bytes',
-                                  ),
-                                  onTap: busy ? null : () => _open(doc),
-                                  trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (doc['canDelete'] == true ||
-                                            (!widget.employee &&
-                                                doc['_localData'] == null))
-                                          IconButton(
-                                            tooltip: 'Delete document',
-                                            onPressed: busy
-                                                ? null
-                                                : () => _deleteDocument(doc),
-                                            icon: const Icon(
-                                                Icons.delete_outline),
-                                          ),
-                                        logo && widget.writes != null
-                                            ? LoadingButton.text(
-                                                onPressed: busy
-                                                    ? null
-                                                    : () => _useLogo(
-                                                        doc['documentId']),
-                                                child:
-                                                    const Text('Use as logo'),
-                                              )
-                                            : const Icon(Icons.download),
-                                      ]),
-                                )),
-                          if (image != null)
-                            Image.memory(
-                              image!,
-                              semanticLabel: imageName,
-                              height: 200,
-                              errorBuilder: (_, _, _) =>
-                                  const Text('Image could not be displayed.'),
-                            ),
-                        ],
-                      ),
+                child: Text(
+                  hint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context, int count) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Text(
+          logo ? 'Uploaded images' : 'Attachments',
+          style:
+              theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
-        actions: [
-          if (logo &&
-              widget.writes != null &&
-              '${widget.record['logoDocumentId'] ?? ''}'.isNotEmpty)
-            LoadingButton.text(
-              onPressed: busy ? null : () => _useLogo(''),
-              child: const Text('Remove logo'),
+        if (_hasLoaded || count > 0) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(10),
             ),
-          LoadingButton.text(
-            onPressed: busy ? null : _load,
-            child: const Text('Refresh'),
-          ),
-          LoadingButton.text(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: Text(
+              '$count',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
+              ),
+            ),
           ),
         ],
+        const Spacer(),
+        if (busy && _hasLoaded)
+          const Padding(
+            padding: EdgeInsets.only(right: 8),
+            child: AppActivityIndicator(radius: 8),
+          ),
+        LoadingButton.iconOnly(
+          tooltip: 'Refresh',
+          onPressed: busy ? null : () => _load(force: true),
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    );
+  }
+
+  Widget _emptyState(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              logo ? Icons.image_outlined : Icons.folder_open_outlined,
+              size: 48,
+              color: theme.colorScheme.outline,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              logo ? 'No images uploaded yet' : 'No documents attached',
+              style: theme.textTheme.titleSmall,
+            ),
+            if (widget.uploads != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                logo
+                    ? 'Upload your logo, company seal and signature images.'
+                    : 'Upload a file or create a PDF to attach it here.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _documentTile(BuildContext context, Map<String, dynamic> doc) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final pending = doc['_localData'] != null;
+    final image = _isImage(doc);
+    final id = '${doc['documentId']}';
+    final roles = logo
+        ? brandingRoles.where((role) => _assigned(role.$1) == id).toList()
+        : const <(String, String, IconData)>[];
+    final canAssign = logo && widget.writes != null && image && !pending;
+    final canDelete =
+        doc['canDelete'] == true || (!widget.employee && !pending);
+    final details = [
+      _typeLabel(doc),
+      _sizeLabel(doc['byteLength']),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: busy ? null : () => _open(doc),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: image
+                      ? scheme.tertiaryContainer
+                      : scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  image ? Icons.image_outlined : Icons.picture_as_pdf_outlined,
+                  color: image
+                      ? scheme.onTertiaryContainer
+                      : scheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${doc['name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          details,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (pending)
+                          _tag(context, Icons.cloud_upload_outlined,
+                              'Waiting to upload'),
+                        for (final role in roles)
+                          _tag(context, Icons.check_circle_outline, role.$2),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (canAssign)
+                PopupMenuButton<(String, String, IconData)>(
+                  tooltip: 'Use as logo, seal or signature',
+                  enabled: !busy,
+                  onSelected: (role) => _assign(role.$1, role.$2, id),
+                  itemBuilder: (_) => [
+                    for (final role in brandingRoles)
+                      PopupMenuItem(
+                        value: role,
+                        enabled: _assigned(role.$1) != id,
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(role.$3),
+                          title: Text('Use as ${role.$2.toLowerCase()}'),
+                          trailing: _assigned(role.$1) == id
+                              ? const Icon(Icons.check, size: 18)
+                              : null,
+                        ),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Use as',
+                            style: theme.textTheme.labelLarge
+                                ?.copyWith(color: scheme.primary)),
+                        Icon(Icons.arrow_drop_down, color: scheme.primary),
+                      ],
+                    ),
+                  ),
+                ),
+              IconButton(
+                tooltip: image ? 'Preview' : 'Download',
+                onPressed: busy ? null : () => _open(doc),
+                icon: Icon(
+                  image ? Icons.visibility_outlined : Icons.download_outlined,
+                ),
+              ),
+              if (canDelete)
+                IconButton(
+                  tooltip: 'Delete document',
+                  onPressed: busy ? null : () => _deleteDocument(doc),
+                  icon: Icon(Icons.delete_outline, color: scheme.error),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tag(BuildContext context, IconData icon, String label) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: theme.colorScheme.primary),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: theme.colorScheme.primary),
+        ),
+      ],
+    );
+  }
+
+  /// Which logo / seal / signature slots are filled, with a clear action.
+  Widget _brandingSlots(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Applied to generated documents',
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final role in brandingRoles)
+                _assigned(role.$1).isEmpty
+                    ? Chip(
+                        avatar: Icon(role.$3,
+                            size: 18, color: theme.colorScheme.outline),
+                        label: Text('${role.$2}: not set'),
+                        labelStyle: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant),
+                        side:
+                            BorderSide(color: theme.colorScheme.outlineVariant),
+                      )
+                    : InputChip(
+                        avatar: Icon(Icons.check_circle,
+                            size: 18, color: theme.colorScheme.primary),
+                        label: Text(role.$2),
+                        selected: true,
+                        showCheckmark: false,
+                        onPressed: null,
+                        deleteButtonTooltipMessage: 'Remove ${role.$2}',
+                        onDeleted: widget.writes == null || busy
+                            ? null
+                            : () => _assign(role.$1, role.$2, ''),
+                      ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Seal and signatures are added to issued invoices, quotations, receipts, credit notes, payslips and asset records. Drafts stay unsigned. Use PNG images with a transparent background for the best result.',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = newestRecordsFirst([...documents, ..._localDocuments]);
+    final Widget list;
+    if (_reading && !_hasLoaded && _localDocuments.isEmpty) {
+      list = const CenteredLoading(label: 'Loading documents');
+    } else if (all.isEmpty) {
+      list = _emptyState(context);
+    } else {
+      list = ListView(
+        padding: const EdgeInsets.only(top: 12),
+        children: [for (final doc in all) _documentTile(context, doc)],
       );
+    }
+    return AdaptiveFormDialog(
+      title: Text(logo ? 'Logo, seal & signatures' : 'Record documents'),
+      content: SizedBox(
+        width: 600,
+        height: logo ? 600 : 520,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (error != null) _errorBanner(context),
+            if (logo) _brandingSlots(context),
+            _actions(context),
+            _header(context, all.length),
+            const Divider(height: 16),
+            Expanded(child: list),
+          ],
+        ),
+      ),
+      actions: [
+        LoadingButton.text(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
 }
 
 class PrivateCompanyLogo extends StatefulWidget {

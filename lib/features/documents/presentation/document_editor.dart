@@ -200,6 +200,7 @@ class _DocumentEditorState extends State<DocumentEditor> {
     final name = cashName.text.trim();
     return name.isEmpty ? 'Cash Customer' : 'Cash Customer - $name';
   }
+
   bool validDate(String value) {
     final parsed = DateTime.tryParse(value);
     return AppValidators.datePattern.hasMatch(value) &&
@@ -232,7 +233,14 @@ class _DocumentEditorState extends State<DocumentEditor> {
   void dispose() {
     _navigationGuard.dispose();
     fx.dispose();
-    for (final field in [issueDate, endDate, currency, notes, terms, cashName]) {
+    for (final field in [
+      issueDate,
+      endDate,
+      currency,
+      notes,
+      terms,
+      cashName
+    ]) {
       field.dispose();
     }
     for (final line in [...lines, ...retired]) {

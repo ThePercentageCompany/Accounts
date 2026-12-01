@@ -39,24 +39,53 @@ export function companyLogo(company) {
   if(typeof data!=='string'||!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(data))return '';
   return `<img class="company-logo" src="${data}" alt="${escape(company.name)} logo" style="display:block;max-width:160px;max-height:80px;object-fit:contain;margin-bottom:12px">`;
 }
+const safeImage = data => typeof data === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(data);
+const brandImage = (data, cls, alt, style) => safeImage(data)
+  ? `<img class="${cls}" src="${data}" alt="${escape(alt)}" style="${style}">` : '';
+// Seal and signatures are applied to issued documents only; drafts stay unsigned.
+export function companySignatures(company, record) {
+  if (String(record?.status ?? '').toUpperCase() === 'DRAFT') return { seal: '', manager: '', accountant: '', block: '' };
+  const signStyle = 'display:block;max-width:180px;max-height:70px;object-fit:contain;margin:0 auto';
+  const seal = brandImage(company.sealDataUrl, 'company-seal', `${company.name ?? ''} seal`,
+    'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9');
+  const manager = brandImage(company.managerSignatureDataUrl, 'manager-signature', 'Manager signature', signStyle);
+  const accountant = brandImage(company.accountantSignatureDataUrl, 'accountant-signature', 'Accountant signature', signStyle);
+  const cell = (image, label, name) => image
+    ? `<div style="flex:1;min-width:160px;text-align:center">${image}<div style="border-top:1px solid #999;margin-top:6px;padding-top:4px;font-size:12px">${name ? `${escape(name)}<br>` : ''}${label}</div></div>` : '';
+  const cells = [cell(accountant, 'Accountant', company.accountantSignatoryName),
+    seal ? `<div style="flex:1;min-width:140px;text-align:center">${seal}<div style="font-size:12px;padding-top:4px">Company seal</div></div>` : '',
+    cell(manager, 'Authorized signatory', company.managerSignatoryName)].join('');
+  const block = cells ? `<div class="document-signatures" style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:40px;page-break-inside:avoid">${cells}</div>` : '';
+  return { seal, manager, accountant, block };
+}
+const signaturePlaceholder = /\{\{\s*company\.(seal|sealDataUrl|managerSignature|managerSignatureDataUrl|accountantSignature|accountantSignatureDataUrl|signatures)\s*\}\}/;
 export function renderDocumentHtml(source, section, record, company, customer, items) {
   validateDesign(source);
   const rows = items.map(item => section==='Payroll'
     ? `<tr><td>${escape(item.description)}</td><td>${money(item.lineTotal)}</td></tr>`
     : `<tr><td>${escape(item.description)}</td><td>${escape(item.quantity)}</td><td>${money(item.unitPrice)}</td><td>${money(item.discount)}</td><td>${escape(item.taxRate)}</td><td>${money(item.lineTotal)}</td></tr>`).join('');
   const logo=companyLogo(company);
+  const signatures=companySignatures(company, record);
   const hasLogoPlaceholder=/\{\{\s*company\.(logo|logoDataUrl)\s*\}\}/.test(source);
+  const hasSignaturePlaceholder=signaturePlaceholder.test(source);
   const content = (hasLogoPlaceholder?'':logo) + source.replace(/\{\{([^{}]+)\}\}/g, (_, raw) => {
     const token = raw.trim();
     if(token==='company.logo')return logo;
     if(token==='company.logoDataUrl')return logo?escape(company.logoDataUrl):'';
+    if(token==='company.signatures')return signatures.block;
+    if(token==='company.seal')return signatures.seal;
+    if(token==='company.managerSignature')return signatures.manager;
+    if(token==='company.accountantSignature')return signatures.accountant;
+    if(token==='company.sealDataUrl')return signatures.seal?escape(company.sealDataUrl):'';
+    if(token==='company.managerSignatureDataUrl')return signatures.manager?escape(company.managerSignatureDataUrl):'';
+    if(token==='company.accountantSignatureDataUrl')return signatures.accountant?escape(company.accountantSignatureDataUrl):'';
     if (token === 'items') return rows;
     if (token === 'title') return ({Invoices:'INVOICE',Quotations:'QUOTATION',Receipts:'PAYMENT RECEIPT',CreditNotes:'CREDIT NOTE / RETURN',Payroll:'PAYSLIP'})[section];
     if (token === 'endDate') return escape(record[section === 'Invoices' ? 'dueDate' : 'validUntil']);
     const [kind, field] = token.split('.');
     const data = { record, company: { ...company, trn: company.trn ?? company.taxNumber }, customer: { ...customer, trn: customer.trn ?? customer.taxNumber } }[kind];
     return money(data[field]);
-  });
+  }) + (hasSignaturePlaceholder ? '' : signatures.block);
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"></head><body>${content}</body></html>`;
 }
 

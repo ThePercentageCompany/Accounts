@@ -57,11 +57,70 @@ kit.InvoiceData documentData({
       'estimate': estimate,
     });
 
+/// Company seal and signatory images stamped on generated documents.
+class DocumentSignatures {
+  const DocumentSignatures({
+    this.seal,
+    this.manager,
+    this.accountant,
+    this.managerName = '',
+    this.accountantName = '',
+  });
+  final Uint8List? seal, manager, accountant;
+  final String managerName, accountantName;
+  bool get isEmpty => seal == null && manager == null && accountant == null;
+
+  /// Bottom-of-document block: accountant · seal · authorized signatory.
+  pw.Widget build() {
+    pw.Widget signer(Uint8List image, String label, String name) => pw.SizedBox(
+          width: 160,
+          child: pw.Column(
+            children: [
+              pw.Image(pw.MemoryImage(image),
+                  height: 56, fit: pw.BoxFit.contain),
+              pw.SizedBox(height: 4),
+              pw.Divider(height: 1, color: PdfColors.grey600),
+              pw.SizedBox(height: 4),
+              if (name.trim().isNotEmpty)
+                pw.Text(name.trim(), style: const pw.TextStyle(fontSize: 9)),
+              pw.Text(label,
+                  style: const pw.TextStyle(
+                      fontSize: 8, color: PdfColors.grey700)),
+            ],
+          ),
+        );
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(top: 32),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: pw.CrossAxisAlignment.end,
+        children: [
+          accountant != null
+              ? signer(accountant!, 'Accountant', accountantName)
+              : pw.SizedBox(width: 160),
+          if (seal != null)
+            pw.Column(children: [
+              pw.Image(pw.MemoryImage(seal!),
+                  width: 100, height: 100, fit: pw.BoxFit.contain),
+              pw.Text('Company seal',
+                  style: const pw.TextStyle(
+                      fontSize: 8, color: PdfColors.grey700)),
+            ]),
+          manager != null
+              ? signer(manager!, 'Authorized signatory', managerName)
+              : pw.SizedBox(width: 160),
+        ],
+      ),
+    );
+  }
+}
+
 /// invoice_kit custom template: company branding, UAE VAT labels, quotation
 /// validity and authoritative totals without the package's GST assumptions.
 class BusinessDocumentTemplate extends kit.InvoiceTemplate {
-  BusinessDocumentTemplate({this.logo});
+  BusinessDocumentTemplate({this.logo, this.signatures});
   final Uint8List? logo;
+  final DocumentSignatures? signatures;
   @override
   String get id => 'tpc_credit_note';
   @override
@@ -328,6 +387,9 @@ class BusinessDocumentTemplate extends kit.InvoiceTemplate {
           }.entries)
             if (text(seller[entry.key]).isNotEmpty)
               detail(entry.value, seller[entry.key]),
+          // Drafts and unsaved estimates are never sealed or signed.
+          if (!draft && signatures != null && !signatures!.isEmpty)
+            signatures!.build(),
         ],
       ),
     );

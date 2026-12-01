@@ -4,26 +4,42 @@ import { requireThat } from './domain/errors.js';
 import { databaseError } from './workspace.ts';
 import { Buffer } from 'node:buffer';
 
+// Company branding images: profile field holding the document id → the
+// data-URL field the HTML renderer reads.
+export const brandingImages:Record<string,string>={
+  logoDocumentId:'logoDataUrl',
+  sealDocumentId:'sealDataUrl',
+  managerSignatureDocumentId:'managerSignatureDataUrl',
+  accountantSignatureDocumentId:'accountantSignatureDataUrl',
+};
+const brandingImage=(doc:any)=>doc&&doc.status!=='DELETED'&&doc.relatedSection==='CompanyProfile'&&
+  doc.relatedRecordId==='company'&&['image/png','image/jpeg'].includes(doc.mimeType);
+
 export async function embedCompanyLogo(ctx:any,rows:any) {
   const profile=rows.CompanyProfile?.find((r:any)=>r.recordId==='company'&&!r.isDeleted);
-  if(!profile?.logoDocumentId)return;
-  const doc=ctx.company.configuration.documents?.[profile.logoDocumentId];
-  requireThat(doc&&doc.status!=='DELETED'&&doc.relatedSection==='CompanyProfile'&&
-    doc.relatedRecordId==='company'&&['image/png','image/jpeg'].includes(doc.mimeType),
-    409,'LOGO_UNAVAILABLE','The company logo is unavailable. Upload it again in Company profile.');
-  const {data,error}=await ctx.db.storage.from('company-documents').download(doc.path);
-  if(error)databaseError(error);
-  profile.logoDataUrl=`data:${doc.mimeType};base64,${Buffer.from(await data.arrayBuffer()).toString('base64')}`;
+  if(!profile)return;
+  for(const [field,target] of Object.entries(brandingImages)) {
+    if(!profile[field])continue;
+    const doc=ctx.company.configuration.documents?.[profile[field]];
+    if(field==='logoDocumentId')requireThat(brandingImage(doc),
+      409,'LOGO_UNAVAILABLE','The company logo is unavailable. Upload it again in Company profile.');
+    // A missing seal or signature leaves the document unsigned rather than
+    // blocking every export; the owner sees it unset in Company settings.
+    else if(!brandingImage(doc))continue;
+    const {data,error}=await ctx.db.storage.from('company-documents').download(doc.path);
+    if(error)databaseError(error);
+    profile[target]=`data:${doc.mimeType};base64,${Buffer.from(await data.arrayBuffer()).toString('base64')}`;
+  }
 }
 
 export async function authorizeDocumentDownload(ctx:any,doc:any) {
-  // The selected company logo is shared branding for all verified members,
-  // even when they cannot edit or open the company settings section.
+  // The selected company logo, seal and signatures are shared branding for all
+  // verified members, even when they cannot open the company settings section.
   if(doc.relatedSection==='CompanyProfile'&&doc.relatedRecordId==='company'&&
     ['image/png','image/jpeg'].includes(doc.mimeType)) {
     const rows=await ctx.records.read(ctx.company.id,['CompanyProfile']);
     const profile=rows.CompanyProfile.find((r:any)=>r.recordId==='company'&&!r.isDeleted);
-    if(profile?.logoDocumentId===doc.documentId)return;
+    if(profile&&Object.keys(brandingImages).some(field=>profile[field]===doc.documentId))return;
   }
   await authorizeDocument(ctx,doc.relatedSection,doc.relatedRecordId);
 }

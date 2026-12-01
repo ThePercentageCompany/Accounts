@@ -27,6 +27,9 @@ class _CompanyProfileEditorState extends State<CompanyProfileEditor> {
     'accountNumber': 'Account number',
     'iban': 'IBAN',
     'swift': 'SWIFT',
+    'managerSignatoryName':
+        'Authorized signatory name (printed under signature)',
+    'accountantSignatoryName': 'Accountant name (printed under signature)',
   };
   late final controllers = {
     for (final key in fields.keys)

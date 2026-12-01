@@ -20,6 +20,17 @@ const htmlPlaceholderGroups = <String, List<String>>{
     'company.logo',
     'company.logoDataUrl'
   ],
+  'Seal and signatures': [
+    'company.signatures',
+    'company.seal',
+    'company.managerSignature',
+    'company.accountantSignature',
+    'company.managerSignatoryName',
+    'company.accountantSignatoryName',
+    'company.sealDataUrl',
+    'company.managerSignatureDataUrl',
+    'company.accountantSignatureDataUrl',
+  ],
   'Customer details': [
     'customer.recordId',
     'customer.name',

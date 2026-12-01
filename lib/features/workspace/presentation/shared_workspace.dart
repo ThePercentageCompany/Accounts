@@ -430,6 +430,7 @@ class _SharedWorkspaceState extends State<SharedWorkspace> {
           ],
         ),
         actions: [
+          _syncIssueIcon(),
           _syncStatusIcon(),
           NotificationCenter(
               key: _notifications,
@@ -626,36 +627,58 @@ class _SharedWorkspaceState extends State<SharedWorkspace> {
     );
   }
 
-  Widget _syncStatusIcon() {
+  bool get _syncBusy =>
+      _forcingSync ||
+      _writes?.syncing == true ||
+      _uploads?.busy == true ||
+      (_employees?.busy == true && _employees?.hasPending == true);
+
+  String? get _syncIssue {
     final box = _writes?.outbox;
-    final busy = _forcingSync ||
-        _writes?.syncing == true ||
-        _uploads?.busy == true ||
-        (_employees?.busy == true && _employees?.hasPending == true);
-    final issue = _syncError ??
+    return _syncError ??
         (box?.storageError != null ? 'Device storage unavailable' : null) ??
         (box?.authenticationRequired == true ? 'Sign in to sync' : null) ??
         (box?.hasFailed == true ? "Couldn't sync" : null);
+  }
+
+  /// Shown only while sync needs attention; opens Settings, where the
+  /// Sync and device storage panel lists the affected changes.
+  Widget _syncIssueIcon() {
+    final issue = _syncIssue;
+    if (issue == null || _syncBusy) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      key: const Key('workspace-sync-issue'),
+      tooltip: 'Sync issue: $issue. Open Settings',
+      onPressed: () => _navigate('Settings', 'CompanyProfile'),
+      icon: Badge(
+        smallSize: 8,
+        backgroundColor: scheme.error,
+        child: Icon(Icons.sync_problem, color: scheme.error),
+      ),
+    );
+  }
+
+  Widget _syncStatusIcon() {
+    final busy = _syncBusy;
+    final issue = _syncIssue;
+    // The issue itself is surfaced by _syncIssueIcon; this button retries.
     final label = busy
         ? 'Syncing'
         : issue != null
-            ? 'Sync needs attention'
+            ? 'Retry sync'
             : 'Sync';
-    final color = issue != null && !busy
-        ? Theme.of(context).colorScheme.error
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-    final details = issue != null && !busy ? '$label: $issue' : label;
     return Semantics(
       label: label,
       child: IconButton(
         key: const Key('workspace-sync'),
-        tooltip: details,
+        tooltip: label,
         onPressed: busy ? null : _forceSync,
         icon: WorkspaceSyncIcon(
           syncing: busy,
-          color: color,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
           icon: issue != null
-              ? Icons.error_outline
+              ? Icons.sync
               : _pwa.status['online'] == false
                   ? Icons.cloud_off_outlined
                   : Icons.cloud_done_outlined,
@@ -2814,7 +2837,7 @@ class _RecordsPanelState extends State<_RecordsPanel> {
                                 icon: const Icon(Icons.attach_file),
                                 label: Text(
                                   table == 'CompanyProfile'
-                                      ? 'Manage logo'
+                                      ? 'Logo, seal & signatures'
                                       : 'Documents',
                                 ),
                                 onPressed: busy || row['_pendingAction'] != null
