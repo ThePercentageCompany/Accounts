@@ -1,4 +1,4 @@
-import 'package:tpc_invoice/core/utils/report_print.dart';
+import 'package:tpc_invoice/core/utils/html_document_output.dart';
 import 'package:tpc_invoice/core/widgets/loading.dart';
 import 'dart:typed_data';
 import 'dart:convert';
@@ -6,7 +6,6 @@ import 'dart:async';
 import 'package:tpc_invoice/features/documents/data/html_document_design.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:tpc_invoice/core/widgets/forms/mobile_components.dart';
 import 'package:tpc_invoice/core/utils/file_download.dart';
 import 'package:tpc_invoice/features/documents/data/document_upload_queue.dart';
@@ -285,16 +284,45 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
     );
   }
 
-  Future<void> _downloadPdf() => _run(() async {
-        await downloadFile(await _pdfBytes(),
-            filename: '$_fileBase.pdf', mimeType: 'application/pdf');
-      });
-  Future<void> _printDesign() => _run(() async {
+  /// Download and Print both use the saved company HTML design where this
+  /// platform can render it; elsewhere Download keeps the on-device PDF.
+  bool get _usesHtmlDesign =>
+      htmlDocumentSections.contains(widget.section) &&
+      htmlDocumentOutputSupported;
+
+  Future<void> _openDesign({required bool download}) => _run(() async {
+        if (_recordId.startsWith('local_')) {
+          throw const SaasApiException(
+            'RECORD_PENDING',
+            'Sync this record first to use the company document design.',
+          );
+        }
         final html = await savedRecordHtml(
             widget.api, widget.companyId, widget.section, _recordId,
             employee: widget.employee);
-        await printReport(html);
+        final output = await openHtmlDocument(html, title: _fileBase);
+        if (!mounted) return;
+        final message = switch (output) {
+          HtmlDocumentOutput.printDialog => download
+              ? 'In the print dialog, choose "Save as PDF" as the destination.'
+              : null,
+          HtmlDocumentOutput.openedInBrowser => download
+              ? 'Opened in your browser. Press Ctrl+P and choose "Save as PDF".'
+              : 'Opened in your browser. Press Ctrl+P to print.',
+        };
+        if (message != null) {
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(SnackBar(content: Text(message)));
+        }
       });
+
+  Future<void> _downloadPdf() => _usesHtmlDesign
+      ? _openDesign(download: true)
+      : _run(() async {
+          await downloadFile(await _pdfBytes(),
+              filename: '$_fileBase.pdf', mimeType: 'application/pdf');
+        });
+  Future<void> _printDesign() => _openDesign(download: false);
   Future<void> _generate() => _run(() async {
         final bytes = await _pdfBytes();
         await widget.uploads!.enqueue(
@@ -479,7 +507,7 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
   bool get _canExportHtml =>
       !widget.employee && htmlDocumentSections.contains(widget.section);
 
-  bool get _canPrint => kIsWeb && htmlDocumentSections.contains(widget.section);
+  bool get _canPrint => _usesHtmlDesign;
 
   Widget _errorBanner(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -559,9 +587,9 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
     ];
     if (buttons.isEmpty) return const SizedBox.shrink();
     final hint = htmlDocumentSections.contains(widget.section)
-        ? (kIsWeb
-            ? 'PDFs are generated on this device. Print uses your saved company HTML design.'
-            : 'PDFs are generated on this device.')
+        ? (_usesHtmlDesign
+            ? 'Download and Print use your saved company HTML design, including logo, seal and signatures.'
+            : 'PDFs are generated on this device in the standard layout.')
         : logo
             ? 'Upload a PNG or JPEG, then choose "Use as" to set it as the logo, seal or a signature.'
             : 'Attach PDF, PNG or JPEG files to this record.';

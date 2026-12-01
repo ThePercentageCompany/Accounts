@@ -422,12 +422,30 @@ class OfflineOutbox extends ChangeNotifier {
                 (op['errorCode'] == 'INVALID_TEXT' &&
                     op['error'] ==
                         'verified must be text without control characters.'));
+        // Seal / signature fields rejected by a service deployed before they
+        // existed: resend unchanged once the service is updated.
+        const brandingFields = {
+          'logoDocumentId',
+          'sealDocumentId',
+          'managerSignatureDocumentId',
+          'accountantSignatureDocumentId',
+          'managerSignatoryName',
+          'accountantSignatoryName',
+        };
+        final retryableBrandingFields = op['table'] == 'CompanyProfile' &&
+            op['action'] == 'update' &&
+            values is Map &&
+            values.keys.any((key) =>
+                brandingFields.contains(key) && key != 'logoDocumentId') &&
+            op['errorCode'] == 'INVALID_RECORD' &&
+            op['error'] == 'Record contains unsupported fields.';
         if (op['state'] == 'failed' &&
             ((op['errorCode'] == 'INVALID_BATCH' &&
                     op['error'] == 'Supply between 1 and 20 operations.') ||
                 retryableDeploymentMismatch ||
                 retryableUploadPermission ||
-                retryableTaskVerification)) {
+                retryableTaskVerification ||
+                retryableBrandingFields)) {
           op['state'] = 'pending';
         }
         if (op['state'] != 'failed') op['retryAt'] = 0;
