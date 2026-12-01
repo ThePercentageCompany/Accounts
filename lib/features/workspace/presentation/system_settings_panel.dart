@@ -1,17 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:tpc_invoice/core/network/saas_api.dart';
-import 'package:tpc_invoice/core/widgets/appearance_selector.dart';
 import 'package:tpc_invoice/features/documents/data/html_document_design.dart';
 import 'package:tpc_invoice/features/documents/presentation/html_document_design_editor.dart';
+import 'package:tpc_invoice/features/workspace/presentation/settings_page.dart';
 
-class SystemSettingsPanel extends StatelessWidget {
-  const SystemSettingsPanel({
+/// Company HTML document designs, one tile per document type.
+class DocumentDesignSettings extends StatelessWidget {
+  const DocumentDesignSettings({
     super.key,
     required this.api,
     required this.companyId,
   });
   final SaasApi api;
   final String companyId;
+
+  static const _icons = {
+    'Invoices': Icons.receipt_long_outlined,
+    'Quotations': Icons.request_quote_outlined,
+    'Receipts': Icons.payments_outlined,
+    'CreditNotes': Icons.assignment_return_outlined,
+    'Payroll': Icons.badge_outlined,
+  };
 
   void editDesign(BuildContext context, String section) {
     showDialog<void>(
@@ -45,43 +54,75 @@ class SystemSettingsPanel extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Card(
-          child: ExpansionTile(
-            key: const PageStorageKey('system-settings-expansion'),
-            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-            initiallyExpanded: true,
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('System settings'),
-            subtitle: const Text('Appearance and document designs'),
-            children: [
-              const ListTile(
-                leading: Icon(Icons.palette_outlined),
-                title: Text('Appearance'),
-                subtitle: Text('Light, dark or system theme'),
-                trailing: AppearanceSelector(),
-              ),
-              for (final section in htmlDocumentSections)
-                ListTile(
-                  leading: const Icon(Icons.code),
-                  title: Text(
-                    '${htmlDocumentLabels[section]} design',
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final columns = MediaQuery.sizeOf(context).width >= 760 ? 2 : 1;
+    final tiles = [
+      for (final section in htmlDocumentSections)
+        Material(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => editDesign(context, section),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+              child: Row(
+                children: [
+                  Icon(_icons[section] ?? Icons.description_outlined,
+                      color: scheme.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${htmlDocumentLabels[section]}',
+                            style: theme.textTheme.bodyLarge),
+                        Text('HTML / CSS design',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant)),
+                      ],
+                    ),
                   ),
-                  subtitle: const Text(
-                    'Edit, import, preview and update HTML / CSS',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => editDesign(context, section),
-                ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Text(
-                  'Document designs are saved online for the company and used in every session and authorized employee login. Appearance is saved on this device. Preview uses the first saved document.',
-                ),
+                  const Icon(Icons.chevron_right),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      );
+    ];
+    return SettingsSection(
+      icon: Icons.design_services_outlined,
+      title: 'Document designs',
+      description:
+          'Saved online and used by everyone in the company for Download and Print.',
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width =
+                  (constraints.maxWidth - (columns - 1) * 12) / columns;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final tile in tiles) SizedBox(width: width, child: tile),
+                ],
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Text(
+            'Edit, import and preview each design. Preview uses an issued document so the seal and signatures show.',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
 }

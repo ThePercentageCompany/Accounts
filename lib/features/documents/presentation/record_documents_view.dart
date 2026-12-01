@@ -1103,10 +1103,12 @@ class PrivateCompanyLogo extends StatefulWidget {
     required this.companyId,
     required this.documentId,
     this.employee = false,
+    this.height = 100,
   });
   final SaasApi api;
   final String companyId, documentId;
   final bool employee;
+  final double height;
   @override
   State<PrivateCompanyLogo> createState() => _PrivateCompanyLogoState();
 }
@@ -1122,17 +1124,23 @@ class _PrivateCompanyLogoState extends State<PrivateCompanyLogo> {
         future: content,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return const Text('Logo unavailable. Refresh to retry.');
+            return widget.height < 100
+                ? const Tooltip(
+                    message: 'Logo unavailable. Refresh to retry.',
+                    child: Icon(Icons.broken_image_outlined))
+                : const Text('Logo unavailable. Refresh to retry.');
           }
           if (!snapshot.hasData) {
             return const SizedBox(height: 40, child: CenteredLoading());
           }
           return Image.memory(
             snapshot.data!,
-            height: 100,
+            height: widget.height,
+            fit: BoxFit.contain,
             semanticLabel: 'Company logo',
-            errorBuilder: (_, _, _) =>
-                const Text('Logo could not be displayed.'),
+            errorBuilder: (_, _, _) => widget.height < 100
+                ? const Icon(Icons.broken_image_outlined)
+                : const Text('Logo could not be displayed.'),
           );
         },
       );

@@ -44,9 +44,8 @@ import 'package:tpc_invoice/features/accounting/presentation/capital_editor.dart
 import 'package:tpc_invoice/features/workspace/presentation/company_profile_editor.dart';
 import 'package:tpc_invoice/features/documents/data/document_upload_queue.dart';
 import 'package:tpc_invoice/features/documents/presentation/record_documents_view.dart';
-import 'package:tpc_invoice/features/workspace/presentation/system_settings_panel.dart';
+import 'package:tpc_invoice/features/workspace/presentation/settings_page.dart';
 import 'package:tpc_invoice/features/workspace/presentation/workspace_help.dart';
-import 'package:tpc_invoice/features/workspace/presentation/sync_settings_panel.dart';
 import 'entity_overview.dart';
 
 const workspaceTables = <String, List<String>>{
@@ -724,23 +723,11 @@ class _SharedWorkspaceState extends State<SharedWorkspace> {
             (_employees?.busy ?? false);
       });
 
-  Widget _workspaceSection(String section, bool active) {
-    final content = _sectionView(section, active);
-    if (section != 'Settings') return content;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListTile(
-          leading: const Icon(Icons.notifications_outlined),
-          title: const Text('Notification settings'),
-          subtitle: const Text('Enable device push and send a test'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _notifications.currentState?.openSettings(),
-        ),
-        Expanded(child: content),
-      ],
-    );
-  }
+  Widget _workspaceSection(String section, bool active) =>
+      _sectionView(section, active);
+
+  void _openNotificationSettings() =>
+      _notifications.currentState?.openSettings();
 
   Widget _sectionView(String? selected, bool active) => selected == null
       ? const Center(
@@ -765,34 +752,16 @@ class _SharedWorkspaceState extends State<SharedWorkspace> {
                   active: active,
                   onTask: _openTask,
                   onSection: _navigate)
-              : selected == 'Settings' && widget.employee != null && _writes?.outbox != null
-                  ? Column(children: [
-                      ConstrainedBox(
-                          constraints: BoxConstraints(
-                              maxHeight:
-                                  MediaQuery.sizeOf(context).height * .5),
-                          child: SingleChildScrollView(
-                              child: SyncSettingsPanel(
-                                  api: widget.api,
-                                  companyId: widget.companyId,
-                                  employee: widget.employee != null,
-                                  outbox: _writes!.outbox!,
-                                  storageIssue: _syncError ??
-                                      widget.api.cache.storageError
-                                          ?.toString()))),
-                      if (widget.employee == null)
-                        Expanded(
-                            child: _RecordsPanel(
-                                key: ValueKey((widget.companyId, 'Settings')),
-                                api: widget.api,
-                                companyId: widget.companyId,
-                                employee: false,
-                                active: active,
-                                writes: _writes,
-                                uploads: _uploads,
-                                tables: const ['CompanyProfile'],
-                                selectedTable: 'CompanyProfile')),
-                    ])
+              : selected == 'Settings' && widget.employee != null
+                  ? SettingsPage(
+                      api: widget.api,
+                      companyId: widget.companyId,
+                      employee: true,
+                      outbox: _writes?.outbox,
+                      storageIssue: _syncError ??
+                          widget.api.cache.storageError?.toString(),
+                      onNotifications: _openNotificationSettings,
+                    )
                   : ['Tasks', 'Calendar'].contains(selected)
                       ? TaskWorkspace(
                           timeZone: widget.timeZone ??
@@ -913,6 +882,11 @@ class _SharedWorkspaceState extends State<SharedWorkspace> {
                                           ? _writes
                                           : null,
                                       uploads: _uploads,
+                                      onNotificationSettings:
+                                          selected == 'Settings'
+                                              ? _openNotificationSettings
+                                              : null,
+                                      storageIssue: _syncError,
                                       selectedTable: _children(selected).isEmpty
                                           ? 'Employees'
                                           : _subsection(selected),
@@ -1153,9 +1127,13 @@ class _RecordsPanel extends StatefulWidget {
     this.uploads,
     this.active = true,
     this.selectedTable,
+    this.onNotificationSettings,
+    this.storageIssue,
   });
   final bool active;
   final String? selectedTable;
+  final VoidCallback? onNotificationSettings;
+  final String? storageIssue;
   final SaasApi api;
   final String companyId;
   final bool employee;
@@ -1380,6 +1358,22 @@ class _RecordsPanelState extends State<_RecordsPanel> {
                                                       : table == 'Expenses'
                                                           ? 'expense'
                                                           : 'income';
+  Future<void> _openRecordDocuments(Map<String, dynamic> row) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => RecordDocumentsView(
+        api: widget.api,
+        companyId: widget.companyId,
+        section: table,
+        record: row,
+        employee: widget.employee,
+        uploads: widget.uploads,
+        writes: widget.writes,
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   Future<void> _editCustomer([Map<String, dynamic>? record]) async {
     if (busy) return;
     setState(() {
@@ -2532,23 +2526,41 @@ class _RecordsPanelState extends State<_RecordsPanel> {
   }
   @override
   Widget build(BuildContext context) {
+    if (table == 'CompanyProfile' && !widget.employee) {
+      // Owner Settings: a dedicated page instead of the generic record list.
+      final profile = rows
+              .where((r) => r['recordId'] == 'company' && r['isDeleted'] != true)
+              .firstOrNull ??
+          rows.firstOrNull;
+      return RefreshIndicator.noSpinner(
+        onRefresh: () => _load(force: true),
+        child: SettingsPage(
+          api: widget.api,
+          companyId: widget.companyId,
+          outbox: widget.writes?.outbox,
+          storageIssue: widget.storageIssue ??
+              widget.api.cache.storageError?.toString(),
+          onNotifications: widget.onNotificationSettings,
+          company: CompanyProfileSummary(
+            api: widget.api,
+            companyId: widget.companyId,
+            record: profile,
+            busy: busy,
+            error: profile == null ? error : null,
+            onEdit: _editable && profile != null
+                ? () => _editCustomer(profile)
+                : null,
+            onBranding: profile?['recordId'] != null
+                ? () => _openRecordDocuments(profile!)
+                : null,
+          ),
+        ),
+      );
+    }
     final visibleRows = _visibleRows;
-    final companySettings = table == 'CompanyProfile' && !widget.employee;
-    Widget recordRegion({required Widget child}) =>
-        companySettings ? child : Expanded(child: child);
+    Widget recordRegion({required Widget child}) => Expanded(child: child);
     final body = Column(
         children: [
-          if (companySettings) ...[
-            if (widget.writes?.outbox != null)
-              SyncSettingsPanel(
-                api: widget.api,
-                companyId: widget.companyId,
-                employee: false,
-                outbox: widget.writes!.outbox!,
-                storageIssue: widget.api.cache.storageError?.toString(),
-              ),
-            SystemSettingsPanel(api: widget.api, companyId: widget.companyId),
-          ],
           Padding(
             padding: EdgeInsets.symmetric(
               horizontal: MediaQuery.sizeOf(context).width < 600 ? 12 : 24,
@@ -2768,11 +2780,8 @@ class _RecordsPanelState extends State<_RecordsPanel> {
                 : RefreshIndicator.noSpinner(
                     onRefresh: () => _load(force: true),
                     child: ListView.builder(
-                      shrinkWrap: companySettings,
                       key: PageStorageKey((widget.companyId, table)),
-                      physics: companySettings
-                          ? const NeverScrollableScrollPhysics()
-                          : const AlwaysScrollableScrollPhysics(),
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: AppSpacing.list(context),
                       itemCount: visibleRows.length,
                       itemBuilder: (context, index) {
@@ -2842,21 +2851,7 @@ class _RecordsPanelState extends State<_RecordsPanel> {
                                 ),
                                 onPressed: busy || row['_pendingAction'] != null
                                     ? null
-                                    : () async {
-                                        await showDialog<void>(
-                                          context: context,
-                                          builder: (_) => RecordDocumentsView(
-                                            api: widget.api,
-                                            companyId: widget.companyId,
-                                            section: table,
-                                            record: row,
-                                            employee: widget.employee,
-                                            uploads: widget.uploads,
-                                            writes: widget.writes,
-                                          ),
-                                        );
-                                        if (mounted) await _load();
-                                      },
+                                    : () => _openRecordDocuments(row),
                               ),
                             if (_editable &&
                                 table == 'Invoices' &&
@@ -3149,11 +3144,6 @@ class _RecordsPanelState extends State<_RecordsPanel> {
           ),
         ],
       );
-    return companySettings
-        ? SingleChildScrollView(
-            key: PageStorageKey((widget.companyId, 'company-settings-scroll')),
-            child: body,
-          )
-        : body;
+    return body;
   }
 }
