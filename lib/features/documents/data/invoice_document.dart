@@ -57,6 +57,64 @@ kit.InvoiceData documentData({
       'estimate': estimate,
     });
 
+/// Document types that can carry a seal and signatures, with display labels.
+const signatureDocumentTypes = {
+  'Invoices': 'Invoice',
+  'Quotations': 'Quotation',
+  'Receipts': 'Receipt',
+  'CreditNotes': 'Credit note',
+  'Payroll': 'Payslip',
+  'Assets': 'Asset record',
+};
+
+/// Which of seal (S), manager (M) and accountant (A) a document type carries,
+/// stored on the company profile as e.g. "Invoices:SM;Receipts:SA".
+/// Mirrors signatureRule in document-design.js: types without a saved
+/// choice apply everything that is set.
+class SignatureRule {
+  const SignatureRule({
+    this.seal = true,
+    this.manager = true,
+    this.accountant = true,
+  });
+  final bool seal, manager, accountant;
+
+  static Map<String, SignatureRule> parseAll(Object? raw) => {
+        for (final type in signatureDocumentTypes.keys)
+          type: SignatureRule.of(raw, type),
+      };
+
+  static SignatureRule of(Object? raw, String section) {
+    for (final part in '${raw ?? ''}'.split(';')) {
+      final pieces = part.split(':');
+      if (pieces.first == section) {
+        final flags = pieces.length > 1 ? pieces[1] : '';
+        return SignatureRule(
+          seal: flags.contains('S'),
+          manager: flags.contains('M'),
+          accountant: flags.contains('A'),
+        );
+      }
+    }
+    return const SignatureRule();
+  }
+
+  SignatureRule copyWith({bool? seal, bool? manager, bool? accountant}) =>
+      SignatureRule(
+        seal: seal ?? this.seal,
+        manager: manager ?? this.manager,
+        accountant: accountant ?? this.accountant,
+      );
+
+  String get flags =>
+      '${seal ? 'S' : ''}${manager ? 'M' : ''}${accountant ? 'A' : ''}';
+
+  static String encodeAll(Map<String, SignatureRule> rules) => [
+        for (final type in signatureDocumentTypes.keys)
+          '$type:${(rules[type] ?? const SignatureRule()).flags}',
+      ].join(';');
+}
+
 /// Company seal and signatory images stamped on generated documents.
 class DocumentSignatures {
   const DocumentSignatures({

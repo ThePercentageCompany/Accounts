@@ -113,10 +113,15 @@ Future<Uint8List> sharedRecordPdf(
     }
   }
 
+  // Per document type choice from Company settings (seal / manager / accountant).
+  final rule = SignatureRule.of(profile['documentSignatureRules'], section);
   final signatures = DocumentSignatures(
-    seal: await brandImage('sealDocumentId'),
-    manager: await brandImage('managerSignatureDocumentId'),
-    accountant: await brandImage('accountantSignatureDocumentId'),
+    seal: rule.seal ? await brandImage('sealDocumentId') : null,
+    manager:
+        rule.manager ? await brandImage('managerSignatureDocumentId') : null,
+    accountant: rule.accountant
+        ? await brandImage('accountantSignatureDocumentId')
+        : null,
     managerName: '${profile['managerSignatoryName'] ?? ''}',
     accountantName: '${profile['accountantSignatoryName'] ?? ''}',
   );

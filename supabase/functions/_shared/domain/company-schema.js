@@ -1,7 +1,7 @@
 const SYSTEM = ['recordId', 'companyId', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy',
   'recordVersion', 'syncStatus', 'isDeleted', 'idempotencyKey'];
 const FIELDS = {
-  CompanyProfile: ['name', 'address', 'email', 'phone', 'taxNumber', 'currency', 'invoicePrefix', 'quotationPrefix', 'bankName', 'accountHolder', 'accountNumber', 'iban', 'swift', 'logoDocumentId', 'sealDocumentId', 'managerSignatureDocumentId', 'accountantSignatureDocumentId', 'managerSignatoryName', 'accountantSignatoryName'],
+  CompanyProfile: ['name', 'address', 'email', 'phone', 'taxNumber', 'currency', 'invoicePrefix', 'quotationPrefix', 'bankName', 'accountHolder', 'accountNumber', 'iban', 'swift', 'logoDocumentId', 'sealDocumentId', 'managerSignatureDocumentId', 'accountantSignatureDocumentId', 'managerSignatoryName', 'accountantSignatoryName', 'documentSignatureRules'],
   Employees: ['employeeCode', 'fullName', 'email', 'phone', 'department', 'designation', 'joinDate', 'lastEmploymentDate', 'employmentStatus', 'roleId', 'basicSalary', 'allowances', 'iban', 'address', 'bankName', 'emiratesId', 'passportNumber', 'visaExpiry', 'currency'],
   Customers: ['name', 'email', 'phone', 'taxNumber', 'address', 'preferredCurrency'],
   ProductsServices: ['name', 'description', 'unit', 'unitPrice', 'taxRate', 'status'],

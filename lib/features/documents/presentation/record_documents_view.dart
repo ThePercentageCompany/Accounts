@@ -1,4 +1,5 @@
 import 'package:tpc_invoice/core/utils/html_document_output.dart';
+import 'package:tpc_invoice/features/documents/data/invoice_document.dart';
 import 'package:tpc_invoice/core/widgets/loading.dart';
 import 'dart:typed_data';
 import 'dart:convert';
@@ -465,6 +466,21 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
 
   String _assigned(String field) => '${widget.record[field] ?? ''}';
 
+  Future<void> _editSignatureRules() async {
+    final encoded = await showDialog<String>(
+      context: context,
+      builder: (_) => SignatureRulesDialog(
+        rules: SignatureRule.parseAll(widget.record['documentSignatureRules']),
+        available: {
+          for (final role in brandingRoles)
+            role.$1: _assigned(role.$1).isNotEmpty,
+        },
+      ),
+    );
+    if (encoded == null || !mounted) return;
+    await _assign('documentSignatureRules', 'Signature settings', encoded);
+  }
+
   /// Sets ([id] non-empty) or clears one branding slot. The dialog closes
   /// afterwards so the next change starts from the saved profile version.
   Future<void> _assign(String field, String label, String id) async {
@@ -895,10 +911,18 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Seal and signatures are added to issued invoices, quotations, receipts, credit notes, payslips and asset records. Drafts stay unsigned. Use PNG images with a transparent background for the best result.',
+            'Choose which document types carry the seal and each signature. Drafts stay unsigned. Use PNG images with a transparent background for the best result.',
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
+          if (widget.writes != null) ...[
+            const SizedBox(height: 8),
+            LoadingButton.outlinedIcon(
+              onPressed: busy ? null : _editSignatureRules,
+              icon: const Icon(Icons.tune),
+              label: const Text('Seal & signatures per document type'),
+            ),
+          ],
         ],
       ),
     );
@@ -939,6 +963,133 @@ class _RecordDocumentsViewState extends State<RecordDocumentsView> {
         LoadingButton.text(
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Grid of document types × seal / manager / accountant. Pops the encoded
+/// rule string ("Invoices:SM;Quotations:S;...") on save.
+class SignatureRulesDialog extends StatefulWidget {
+  const SignatureRulesDialog({
+    super.key,
+    required this.rules,
+    required this.available,
+  });
+  final Map<String, SignatureRule> rules;
+
+  /// Branding field → whether an image is set, to flag unset columns.
+  final Map<String, bool> available;
+  @override
+  State<SignatureRulesDialog> createState() => _SignatureRulesDialogState();
+}
+
+class _SignatureRulesDialogState extends State<SignatureRulesDialog> {
+  late final rules = Map<String, SignatureRule>.of(widget.rules);
+
+  static const _columns = [
+    ('seal', 'Seal', 'sealDocumentId'),
+    ('manager', 'Manager', 'managerSignatureDocumentId'),
+    ('accountant', 'Accountant', 'accountantSignatureDocumentId'),
+  ];
+
+  bool _value(SignatureRule rule, String key) => switch (key) {
+        'seal' => rule.seal,
+        'manager' => rule.manager,
+        _ => rule.accountant,
+      };
+
+  SignatureRule _set(SignatureRule rule, String key, bool value) =>
+      switch (key) {
+        'seal' => rule.copyWith(seal: value),
+        'manager' => rule.copyWith(manager: value),
+        _ => rule.copyWith(accountant: value),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final missing = [
+      for (final column in _columns)
+        if (widget.available[column.$3] != true) column.$2.toLowerCase(),
+    ];
+    return AdaptiveFormDialog(
+      title: const Text('Seal & signatures per document type'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Ticked items are added automatically to issued documents of that type.',
+                style: theme.textTheme.bodyMedium,
+              ),
+              if (missing.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'No ${missing.join(', ')} image is set yet, so ticking ${missing.length == 1 ? 'it' : 'them'} has no effect until you upload one.',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.error),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Table(
+                columnWidths: const {0: FlexColumnWidth(2)},
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                children: [
+                  TableRow(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom:
+                            BorderSide(color: theme.colorScheme.outlineVariant),
+                      ),
+                    ),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child:
+                            Text('Document', style: theme.textTheme.labelLarge),
+                      ),
+                      for (final column in _columns)
+                        Center(
+                          child: Text(column.$2,
+                              style: theme.textTheme.labelLarge),
+                        ),
+                    ],
+                  ),
+                  for (final type in signatureDocumentTypes.entries)
+                    TableRow(
+                      children: [
+                        Text(type.value),
+                        for (final column in _columns)
+                          Center(
+                            child: Checkbox(
+                              value: _value(rules[type.key]!, column.$1),
+                              semanticLabel: '${column.$2} on ${type.value}',
+                              onChanged: (value) => setState(() =>
+                                  rules[type.key] = _set(rules[type.key]!,
+                                      column.$1, value ?? false)),
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        LoadingButton.text(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        LoadingButton(
+          onPressed: () =>
+              Navigator.pop(context, SignatureRule.encodeAll(rules)),
+          child: const Text('Save'),
         ),
       ],
     );

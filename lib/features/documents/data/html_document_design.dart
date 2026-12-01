@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:tpc_invoice/core/network/saas_api.dart';
+import 'package:tpc_invoice/features/documents/data/invoice_document.dart'
+    show SignatureRule;
 
 const htmlDocumentSections = [
   'Invoices',
@@ -111,7 +113,7 @@ String renderHtmlDocument({
       : '';
   final hasLogoPlaceholder =
       RegExp(r'\{\{\s*company\.(logo|logoDataUrl)\s*\}\}').hasMatch(source);
-  final signatures = _companySignatures(company, record, escape);
+  final signatures = _companySignatures(company, record, section, escape);
   final hasSignaturePlaceholder = RegExp(
     r'\{\{\s*company\.(seal|sealDataUrl|managerSignature|managerSignatureDataUrl|accountantSignature|accountantSignatureDataUrl|signatures)\s*\}\}',
   ).hasMatch(source);
@@ -180,10 +182,12 @@ String renderHtmlDocument({
 Map<String, String> _companySignatures(
   Map<String, dynamic> company,
   Map<String, dynamic> record,
+  String section,
   String Function(Object?) escape,
 ) {
   const empty = {'seal': '', 'manager': '', 'accountant': '', 'block': ''};
   if ('${record['status'] ?? ''}'.toUpperCase() == 'DRAFT') return empty;
+  final rule = SignatureRule.of(company['documentSignatureRules'], section);
   final safe = RegExp(r'^data:image/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$');
   String image(Object? data, String cls, String alt, String style) =>
       data is String && safe.hasMatch(data)
@@ -191,15 +195,21 @@ Map<String, String> _companySignatures(
           : '';
   const signStyle =
       'display:block;max-width:180px;max-height:70px;object-fit:contain;margin:0 auto';
-  final seal = image(
-      company['sealDataUrl'],
-      'company-seal',
-      '${company['name'] ?? ''} seal',
-      'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9');
-  final manager = image(company['managerSignatureDataUrl'], 'manager-signature',
-      'Manager signature', signStyle);
-  final accountant = image(company['accountantSignatureDataUrl'],
-      'accountant-signature', 'Accountant signature', signStyle);
+  final seal = !rule.seal
+      ? ''
+      : image(
+          company['sealDataUrl'],
+          'company-seal',
+          '${company['name'] ?? ''} seal',
+          'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9');
+  final manager = !rule.manager
+      ? ''
+      : image(company['managerSignatureDataUrl'], 'manager-signature',
+          'Manager signature', signStyle);
+  final accountant = !rule.accountant
+      ? ''
+      : image(company['accountantSignatureDataUrl'], 'accountant-signature',
+          'Accountant signature', signStyle);
   String cell(String img, String label, Object? name) {
     if (img.isEmpty) return '';
     final signer = '${name ?? ''}'.isEmpty ? '' : '${escape(name)}<br>';

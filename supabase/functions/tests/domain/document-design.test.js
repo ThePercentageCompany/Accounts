@@ -51,6 +51,21 @@ test('issued documents are auto sealed and signed; drafts and custom placement a
   assert.ok(!renderDocumentHtml(source,'Invoices',{},{sealDataUrl:'https://x.test/s.png'},{},[]).includes('<img'));
 });
 
+test('per document type rules choose seal, manager and accountant signatures', () => {
+  const img='data:image/png;base64,iVBORw==';
+  const base={sealDataUrl:img,managerSignatureDataUrl:img,accountantSignatureDataUrl:img};
+  const source='{{title}}{{items}}{{record.total}}';
+  const render=(rules,section)=>renderDocumentHtml(source,section,{status:'ISSUED'},{...base,documentSignatureRules:rules},{},[]);
+  const invoice=render('Invoices:SM;Receipts:SA;Quotations:','Invoices');
+  assert.ok(invoice.includes('company-seal')&&invoice.includes('manager-signature')&&!invoice.includes('accountant-signature'));
+  const receipt=render('Invoices:SM;Receipts:SA;Quotations:','Receipts');
+  assert.ok(receipt.includes('company-seal')&&!receipt.includes('manager-signature')&&receipt.includes('accountant-signature'));
+  assert.ok(!render('Invoices:SM;Receipts:SA;Quotations:','Quotations').includes('document-signatures'));
+  // Types without a saved choice keep everything that is set.
+  const payslip=render('Invoices:S','Payroll');
+  for(const cls of ['company-seal','manager-signature','accountant-signature'])assert.ok(payslip.includes(cls));
+});
+
 test('payslip design renders only the selected payroll and employee with authoritative net pay', () => {
   const rows={CompanyProfile:[{recordId:'company',name:'Business',currency:'AED'}],
     Employees:[{recordId:'employee',fullName:'Aisha',employeeCode:'EMP-1',department:'Sales'},

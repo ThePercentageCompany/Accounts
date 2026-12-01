@@ -42,14 +42,23 @@ export function companyLogo(company) {
 const safeImage = data => typeof data === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(data);
 const brandImage = (data, cls, alt, style) => safeImage(data)
   ? `<img class="${cls}" src="${data}" alt="${escape(alt)}" style="${style}">` : '';
+// Which of seal (S), manager (M) and accountant (A) a document type carries.
+// Types without a saved choice apply everything that is set.
+export function signatureRule(company, section) {
+  const entry = String(company?.documentSignatureRules ?? '').split(';')
+    .map(part => part.split(':')).find(([name]) => name === section);
+  const flags = entry ? (entry[1] ?? '') : 'SMA';
+  return { seal: flags.includes('S'), manager: flags.includes('M'), accountant: flags.includes('A') };
+}
 // Seal and signatures are applied to issued documents only; drafts stay unsigned.
-export function companySignatures(company, record) {
+export function companySignatures(company, record, section) {
   if (String(record?.status ?? '').toUpperCase() === 'DRAFT') return { seal: '', manager: '', accountant: '', block: '' };
+  const rule = signatureRule(company, section);
   const signStyle = 'display:block;max-width:180px;max-height:70px;object-fit:contain;margin:0 auto';
-  const seal = brandImage(company.sealDataUrl, 'company-seal', `${company.name ?? ''} seal`,
-    'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9');
-  const manager = brandImage(company.managerSignatureDataUrl, 'manager-signature', 'Manager signature', signStyle);
-  const accountant = brandImage(company.accountantSignatureDataUrl, 'accountant-signature', 'Accountant signature', signStyle);
+  const seal = rule.seal ? brandImage(company.sealDataUrl, 'company-seal', `${company.name ?? ''} seal`,
+    'display:block;max-width:120px;max-height:120px;object-fit:contain;margin:0 auto;opacity:.9') : '';
+  const manager = rule.manager ? brandImage(company.managerSignatureDataUrl, 'manager-signature', 'Manager signature', signStyle) : '';
+  const accountant = rule.accountant ? brandImage(company.accountantSignatureDataUrl, 'accountant-signature', 'Accountant signature', signStyle) : '';
   const cell = (image, label, name) => image
     ? `<div style="flex:1;min-width:160px;text-align:center">${image}<div style="border-top:1px solid #999;margin-top:6px;padding-top:4px;font-size:12px">${name ? `${escape(name)}<br>` : ''}${label}</div></div>` : '';
   const cells = [cell(accountant, 'Accountant', company.accountantSignatoryName),
@@ -65,7 +74,7 @@ export function renderDocumentHtml(source, section, record, company, customer, i
     ? `<tr><td>${escape(item.description)}</td><td>${money(item.lineTotal)}</td></tr>`
     : `<tr><td>${escape(item.description)}</td><td>${escape(item.quantity)}</td><td>${money(item.unitPrice)}</td><td>${money(item.discount)}</td><td>${escape(item.taxRate)}</td><td>${money(item.lineTotal)}</td></tr>`).join('');
   const logo=companyLogo(company);
-  const signatures=companySignatures(company, record);
+  const signatures=companySignatures(company, record, section);
   const hasLogoPlaceholder=/\{\{\s*company\.(logo|logoDataUrl)\s*\}\}/.test(source);
   const hasSignaturePlaceholder=signaturePlaceholder.test(source);
   const content = (hasLogoPlaceholder?'':logo) + source.replace(/\{\{([^{}]+)\}\}/g, (_, raw) => {

@@ -28,6 +28,10 @@ export function validateBusinessValues(values) {
       requireThat(/^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(parsed.getTime()) &&
         parsed.toISOString().slice(0, 10) === value, 400, 'INVALID_DATE', `${key} must be a valid YYYY-MM-DD date.`);
     }
+    // Per document type seal/signature choices, e.g. "Invoices:SM;Receipts:SA".
+    if (key === 'documentSignatureRules' && value !== '') requireThat(
+      /^(Invoices|Quotations|Receipts|CreditNotes|Payroll|Assets):S?M?A?(;(Invoices|Quotations|Receipts|CreditNotes|Payroll|Assets):S?M?A?)*$/.test(value),
+      400, 'INVALID_TEXT', 'documentSignatureRules must list document types with S, M or A.');
     if (key === 'month' && value !== '') requireThat(/^\d{4}-(0[1-9]|1[0-2])$/.test(value),
       400, 'INVALID_DATE', 'month must use YYYY-MM.');
     if (['currency', 'preferredCurrency'].includes(key) && value !== '') requireThat(/^[A-Z]{3}$/.test(value),
