@@ -29,3 +29,11 @@ To enable device push delivery:
 3. For browser and installed PWA push, configure `FCM_WEB_VAPID_KEY` and `FIREBASE_WEB_CONFIG` in the Edge secrets. The public web app configuration must match `web/firebase-config.js`.
 4. For iOS, enable Push Notifications for the app identifier in Apple Developer, use a provisioning profile with that entitlement, and upload the APNs authentication key in Firebase. Distribute rebuilt Android and iOS apps.
 5. On each device, sign in and open **Settings → Notification settings → Enable push notifications**. On iPhone and iPad, open the web app from the Home Screen before enabling push. Select **Send test notification**, switch away from the app, and check for the system notification. The test also appears in the notification inbox. Quiet hours can delay device delivery. Lock-screen alerts use generic text and omit salary amounts and task titles.
+
+## Google Drive backups and restore
+
+Admins open **Settings → Backups** to connect Google Drive, choose the monthly day and time, back up on demand, download a ZIP, restore from a Drive backup or a file, and undo a restore for 30 days.
+
+Full step-by-step setup (Google Cloud, Supabase, verification, troubleshooting): **[docs/BACKUP_SETUP.md](docs/BACKUP_SETUP.md)**. The Supabase part is automated by `bash scripts/setup-backups.sh`.
+
+Required Edge secrets: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `BACKUP_TOKEN_KEY` (never change it after setup) and `BACKUP_WORKER_SECRET`. Required Vault secrets: `tpc_backup_worker_url` and `tpc_backup_worker_secret`, with `pg_net` enabled. Deploy both `api` and `drive-backup`.

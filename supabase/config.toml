@@ -31,3 +31,7 @@ verify_jwt = false
 [functions.task-push-worker]
 verify_jwt = false
 # A dedicated constant-time checked worker secret protects this endpoint.
+
+[functions.drive-backup]
+verify_jwt = false
+# Called by pg_cron; a constant-time checked worker secret protects this endpoint.

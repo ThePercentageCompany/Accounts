@@ -18,7 +18,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
-      url.pathname.startsWith('/v1/') || url.pathname === '/health' || !FILES.length) return;
+      url.pathname.startsWith('/v1/') || url.pathname === '/health' ||
+      url.pathname.endsWith('/drive-connected.html') || !FILES.length) return;
   const navigation = event.request.mode === 'navigate';
   if (!navigation && !resources.has(url.href)) return;
   event.respondWith(caches.open(CACHE).then(async cache => {

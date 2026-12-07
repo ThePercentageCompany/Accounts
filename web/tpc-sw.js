@@ -22,6 +22,8 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   const path = url.pathname.slice(scope.pathname.length);
   if (path.startsWith('v1/') || path.startsWith('internal/')) return;
+  // The Google Drive OAuth return page is a standalone page, not the app shell.
+  if (path === 'drive-connected.html') return;
   // Recovery must reach newer code even when the installed app is stale.
   if (path === 'update.html' || path === 'update_recovery.js') {
     event.respondWith(fetch(new Request(event.request, {cache:'no-store'}))

@@ -15,6 +15,7 @@ import { SECTION_TABLES,recordsEndpointAllowed } from '../_shared/domain/employe
 import { exchangeRate } from '../_shared/domain/foreign-currency.js';
 import { groupOverview } from '../_shared/groups.ts';
 import { employeeLoginPassword } from '../_shared/domain/employee-login.js';
+import { backupRequest,driveOAuthCallback } from '../_shared/backup-api.ts';
 
 const appOrigin=Deno.env.get('APP_ORIGIN')??'https://accounts.thepercentagecompany.com';
 const supabaseUrl=Deno.env.get('SUPABASE_URL')!;
@@ -41,7 +42,7 @@ async function processRequest(request:Request,guard:{context?:any}):Promise<Resp
       'Access-Control-Allow-Methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'}});
     const url=new URL(request.url),path=url.pathname.replace(/^.*?\/api(?=\/|$)/,'');
     if(request.method==='GET'&&['/health','/healthz'].includes(path))return json(200,{status:'ok',phase:4,
-      capabilities:['supabase-auth','supabase-postgres','supabase-storage','supabase-realtime','browser-html-pdf','shared-html-document-designs','extended-document-designs','embedded-company-logo','complete-document-drafts','invoice-item-returns','report-configuration','multi-currency','cash-bank-transfers','company-loans','task-management','task-calendar','task-attachments','task-verification']});
+      capabilities:['supabase-auth','supabase-postgres','supabase-storage','supabase-realtime','browser-html-pdf','shared-html-document-designs','extended-document-designs','embedded-company-logo','complete-document-drafts','invoice-item-returns','report-configuration','multi-currency','cash-bank-transfers','company-loans','task-management','task-calendar','task-attachments','task-verification','drive-backups','backup-restore']});
     const raw=request.method==='GET'?'':await request.text();
     requireThat(new TextEncoder().encode(raw).length<=9*1024*1024,413,'BODY_TOO_LARGE','Request is too large.');
     let input:any={};if(raw){try{input=JSON.parse(raw);}catch{throw new ApiError(400,'INVALID_JSON','Use valid JSON.');}}
@@ -64,6 +65,8 @@ async function processRequest(request:Request,guard:{context?:any}):Promise<Resp
         session:{access_token:data.session!.access_token,refresh_token:data.session!.refresh_token}});
     }
     if(['/v1/auth/logout','/v1/employee/logout'].includes(path))return json(200,{});
+    // Google redirects the browser here; the signed OAuth state authorizes it.
+    if(path==='/v1/backup/google/callback'&&request.method==='GET')return await driveOAuthCallback(db,url,appOrigin);
     const token=request.headers.get('Authorization')?.replace(/^Bearer\s+/i,'');
     requireThat(token,401,'UNAUTHORIZED','Sign in to continue.');
     const auth=createClient(supabaseUrl,publicKey,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false,autoRefreshToken:false}});
@@ -121,8 +124,8 @@ async function processRequest(request:Request,guard:{context?:any}):Promise<Resp
       const {data:company,error:ce}=await db.from('companies').select('deleted_at').eq('id',deleting[1]).maybeSingle();if(ce)databaseError(ce);
       if(!company)return json(200,{deleted:true});
       if(!company.deleted_at){const {error}=await db.rpc('begin_workspace_deletion',{p_company:deleting[1],p_actor:user.id});if(error)databaseError(error);}
-      for(;;){const {data:files,error}=await db.storage.from('company-documents').list(deleting[1],{limit:100});if(error)databaseError(error);
-        if(!files.length)break;const {error:de}=await db.storage.from('company-documents').remove(files.map(f=>`${deleting[1]}/${f.name}`));if(de)databaseError(de);}
+      for(const bucket of ['company-documents','company-backups'])for(;;){const {data:files,error}=await db.storage.from(bucket).list(deleting[1],{limit:100});if(error)databaseError(error);
+        if(!files.length)break;const {error:de}=await db.storage.from(bucket).remove(files.map(f=>`${deleting[1]}/${f.name}`));if(de)databaseError(de);}
       const {error}=await db.rpc('complete_workspace_deletion',{p_company:deleting[1],p_actor:user.id});if(error)databaseError(error);
       return json(200,{deleted:true});
     }
@@ -152,6 +155,10 @@ async function processRequest(request:Request,guard:{context?:any}):Promise<Resp
       const overview=await groupOverview(db,user.id,companyId!);return json(200,{entity:overview.entities[0]});
     }
     if(tail==='/setup'||tail==='/setup/retry')return json(200,{company:companyView(ctx.company)});
+    if(tail.startsWith('/backup')) {
+      requireThat(!employeeMode,403,'ADMIN_REQUIRED','Only company admins can manage backups.');
+      return (await backupRequest(ctx,db,tail,request.method,input,headers))!;
+    }
     if(tail==='/employees'&&request.method==='GET') {
       const employees=await ctx.read('Employees');
       const {data:members,error}=await db.from('company_memberships').select('employee_id,status').eq('company_id',companyId);if(error)databaseError(error);

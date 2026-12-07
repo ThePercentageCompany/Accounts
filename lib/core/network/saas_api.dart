@@ -1747,6 +1747,106 @@ class SaasApi implements SessionRepository {
           '/v1/companies/${_id(companyId)}/document-designs/${documentEndpointSection(section)}',
           data: {'source': source, 'expectedVersion': expectedVersion});
 
+  /// Google Drive backup settings, connection and recent runs (admins only).
+  Future<Map<String, dynamic>> driveBackup(String companyId) =>
+      _json('GET', '/v1/companies/${_id(companyId)}/backup');
+
+  Future<Map<String, dynamic>> saveDriveBackup(
+          String companyId, Map<String, Object?> settings) =>
+      _json('PUT', '/v1/companies/${_id(companyId)}/backup', data: settings);
+
+  /// Returns the Google consent URL to open in a browser.
+  Future<String> connectDriveBackup(String companyId) async =>
+      (await _json('POST', '/v1/companies/${_id(companyId)}/backup/connect'))[
+          'url'] as String;
+
+  /// The Google Apps Script an admin deploys to connect Drive without
+  /// signing in: `{secret, script, folderName}`.
+  Future<Map<String, dynamic>> driveLinkScript(String companyId) =>
+      _json('POST', '/v1/companies/${_id(companyId)}/backup/link/script');
+
+  /// Checks the deployed script's web app URL and connects it; returns the
+  /// backup view.
+  Future<Map<String, dynamic>> connectDriveLink(
+          String companyId, String url, String secret) =>
+      _json('POST', '/v1/companies/${_id(companyId)}/backup/link',
+          data: {'url': url.trim(), 'secret': secret});
+
+  Future<Map<String, dynamic>> disconnectDriveBackup(String companyId) =>
+      _json('DELETE', '/v1/companies/${_id(companyId)}/backup/connect');
+
+  /// Starts a backup to Drive; the returned view lists it as running.
+  Future<Map<String, dynamic>> runDriveBackup(String companyId) =>
+      _json('POST', '/v1/companies/${_id(companyId)}/backup/run');
+
+  static String _restoreId(String value) {
+    if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(value)) {
+      throw const SaasApiException('INVALID_ID', 'Invalid restore identifier.');
+    }
+    return value;
+  }
+
+  /// Starts restoring a backup: `{source: DRIVE, runId}`,
+  /// `{source: UPLOAD, restoreId}` or `{source: SAFETY, restoreId}` (undo).
+  Future<Map<String, dynamic>> startRestore(
+          String companyId, Map<String, Object?> source) =>
+      _json('POST', '/v1/companies/${_id(companyId)}/backup/restores',
+          data: source);
+
+  Future<Map<String, dynamic>> restoreStatus(
+          String companyId, String restoreId) =>
+      _json('GET',
+          '/v1/companies/${_id(companyId)}/backup/restores/${_restoreId(restoreId)}');
+
+  Future<Map<String, dynamic>> applyRestore(
+          String companyId, String restoreId, String confirmName) =>
+      _json('POST',
+          '/v1/companies/${_id(companyId)}/backup/restores/${_restoreId(restoreId)}/apply',
+          data: {'confirmName': confirmName});
+
+  Future<Map<String, dynamic>> cancelRestore(
+          String companyId, String restoreId) =>
+      _json('DELETE',
+          '/v1/companies/${_id(companyId)}/backup/restores/${_restoreId(restoreId)}');
+
+  /// Uploads a backup ZIP straight to private storage (bypassing the API's
+  /// request size limit), then starts restoring it.
+  Future<Map<String, dynamic>> uploadRestore(
+      String companyId, Uint8List bytes) async {
+    final started = await _json(
+        'POST', '/v1/companies/${_id(companyId)}/backup/restores/upload');
+    final upload = (started['upload'] as Map).cast<String, dynamic>();
+    final restoreId = (started['restore'] as Map)['id'] as String;
+    final client = _supabase;
+    if (client == null) {
+      throw const SaasApiException(
+          'NETWORK', 'Sign in again to upload a backup.');
+    }
+    try {
+      await client.storage.from(upload['bucket'] as String).uploadBinaryToSignedUrl(
+            upload['path'] as String,
+            upload['token'] as String,
+            bytes,
+            const FileOptions(contentType: 'application/zip'),
+          );
+    } on StorageException catch (e) {
+      await cancelRestore(companyId, restoreId).catchError((_) => <String, dynamic>{});
+      throw SaasApiException(
+        'RESTORE_UPLOAD_FAILED',
+        e.statusCode == '413'
+            ? 'This backup file is larger than the storage upload limit.'
+            : 'The backup file could not be uploaded. Check your connection and retry.',
+      );
+    }
+    return startRestore(
+        companyId, {'source': 'UPLOAD', 'restoreId': restoreId});
+  }
+
+  /// A ZIP of every company record, built on demand for local download.
+  Future<Uint8List> downloadBackup(String companyId) async =>
+      (await _send('GET', '/v1/companies/${_id(companyId)}/backup/download'))
+          .bodyBytes;
+
   void close() {
     _stopRealtime();
     _taskUpdates.close();

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#163c33">
+  <title>Google Drive backups</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f4f7f5;color:#18352c;font:16px/1.6 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}
+    main{background:white;border:1px solid #dde7e1;border-radius:24px;padding:32px;max-width:520px;width:100%;box-shadow:0 12px 48px #173b3310;text-align:center}
+    header{font-weight:700;letter-spacing:.02em}h1{font-size:26px;line-height:1.25;margin:16px 0 8px}p{color:#52665e;margin:0 0 8px}
+    .icon{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;margin:24px auto 0;font-size:32px;background:#e3f1e9;color:#1d6b4a}
+    .icon.bad{background:#fbe9e7;color:#b3261e}button{font:inherit;border:0;border-radius:12px;padding:14px 20px;background:#163c33;color:white;cursor:pointer;width:100%;margin-top:20px}
+    a{color:#163c33;display:inline-block;margin-top:14px}
+    @media (prefers-color-scheme:dark){body{background:#0f1a16;color:#e3ece7}main{background:#17241f;border-color:#2a3a33}p{color:#a9bbb2}button{background:#9fd8bd;color:#0f1a16}a{color:#9fd8bd}.icon{background:#1f3a2e;color:#9fd8bd}.icon.bad{background:#3a1f1d;color:#f2b8b5}}
+  </style>
+</head>
+<body>
+  <main>
+    <header>TPC Accounts</header>
+    <div id="icon" class="icon" aria-hidden="true">✓</div>
+    <h1 id="title">Google Drive connected</h1>
+    <p id="message" role="status">Monthly backups are now set up. Return to TPC Accounts to review the schedule.</p>
+    <button id="close" type="button">Close this tab</button>
+    <a href="./">Open TPC Accounts</a>
+  </main>
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var status = params.get('status');
+      var code = params.get('code') || '';
+      var messages = {
+        DRIVE_SCOPE_MISSING: 'Google Drive access was not allowed. Connect again and tick the Google Drive permission.',
+        DRIVE_STATE_INVALID: 'This link expired. Start again from Settings → Backups.',
+        ADMIN_REQUIRED: 'Only a company admin can connect Google Drive.',
+        DRIVE_NOT_CONFIGURED: 'Google Drive backups are not set up on the server yet.'
+      };
+      function show(title, message, bad) {
+        document.getElementById('title').textContent = title;
+        document.getElementById('message').textContent = message;
+        var icon = document.getElementById('icon');
+        icon.textContent = bad ? '!' : '✓';
+        if (bad) icon.className = 'icon bad';
+      }
+      if (status === 'cancelled') show('Connection cancelled', 'Google Drive was not connected. You can try again from Settings → Backups.', true);
+      else if (status !== 'connected') show('Could not connect Google Drive', messages[code] || 'Something went wrong. Try again from Settings → Backups.', true);
+      history.replaceState(null, '', location.pathname);
+      document.getElementById('close').addEventListener('click', function () {
+        window.close();
+        setTimeout(function () { location.href = './'; }, 300);
+      });
+    })();
+  </script>
+</body>
+</html>

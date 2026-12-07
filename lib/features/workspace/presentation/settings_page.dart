@@ -4,6 +4,7 @@ import 'package:tpc_invoice/core/offline/offline_outbox.dart';
 import 'package:tpc_invoice/core/theme/app_theme.dart';
 import 'package:tpc_invoice/core/widgets/app_spacing.dart';
 import 'package:tpc_invoice/features/documents/presentation/record_documents_view.dart';
+import 'package:tpc_invoice/features/workspace/presentation/backup_settings_panel.dart';
 import 'package:tpc_invoice/features/workspace/presentation/sync_settings_panel.dart';
 import 'package:tpc_invoice/features/workspace/presentation/system_settings_panel.dart';
 
@@ -74,7 +75,7 @@ class SettingsPage extends StatelessWidget {
                 Text(
                   employee
                       ? 'Your preferences and the sync status of this device.'
-                      : 'Company details, document designs, preferences and sync.',
+                      : 'Company details, document designs, backups, preferences and sync.',
                   style: theme.textTheme.bodyMedium
                       ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
@@ -89,6 +90,8 @@ class SettingsPage extends StatelessWidget {
                 ],
                 if (!employee) ...[
                   DocumentDesignSettings(api: api, companyId: companyId),
+                  const SizedBox(height: 16),
+                  BackupSettingsPanel(api: api, companyId: companyId),
                   const SizedBox(height: 16),
                 ],
                 _PreferencesSection(onNotifications: onNotifications),
