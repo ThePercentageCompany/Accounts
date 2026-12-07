@@ -92,10 +92,14 @@ confirm "Save these secrets to ${PROJECT_REF}?" || fail "Stopped before changing
 run npx -y supabase secrets set --project-ref "$PROJECT_REF" --env-file "$env_file"
 
 bold "Step 4/6 · Database migrations"
-info "Preview of pending migrations:"
-run npx -y supabase db push --dry-run
+# Newer CLIs push to a local Docker database unless told otherwise; target the
+# online project explicitly (older CLIs use --linked).
+if npx -y supabase db push --help 2>/dev/null | grep -q -- '--remote'; then db_target=(--remote="$PROJECT_REF")
+else db_target=(--linked); fi
+info "Preview of pending migrations on ${PROJECT_REF}:"
+run npx -y supabase db push "${db_target[@]}" --dry-run
 confirm "Apply these migrations to ${PROJECT_REF}?" || fail "Stopped. Secrets are saved; run again to continue."
-run npx -y supabase db push
+run npx -y supabase db push "${db_target[@]}"
 
 bold "Step 5/6 · Deploy Edge Functions"
 confirm "Deploy 'api' and 'drive-backup' to ${PROJECT_REF}?" || fail "Stopped."

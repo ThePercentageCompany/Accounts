@@ -137,7 +137,7 @@ Tip: run `DRY_RUN=1 bash scripts/setup-backups.sh` first to see every step witho
 | Step | Command / place |
 |---|---|
 | Secrets | Dashboard → Edge Functions → Secrets. Add `BACKUP_TOKEN_KEY` and `BACKUP_WORKER_SECRET`, random values of 32+ characters each. For Google sign-in, also add `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`. |
-| Migrations | `npx supabase db push --dry-run`, then `npx supabase db push` |
+| Migrations | `npx supabase db push --remote=ifuucosaautgobwsunmp --dry-run`, then the same without `--dry-run` (older CLIs: `--linked`) |
 | Functions | `npx supabase functions deploy api drive-backup --project-ref ifuucosaautgobwsunmp` |
 | Scheduler | SQL Editor: `create extension if not exists pg_net with schema extensions;` then create Vault secrets `tpc_backup_worker_url` = `https://ifuucosaautgobwsunmp.supabase.co/functions/v1/drive-backup` and `tpc_backup_worker_secret` = the same value as `BACKUP_WORKER_SECRET`. |
 
