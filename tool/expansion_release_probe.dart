@@ -186,7 +186,7 @@ class _ProbeState extends State<_Probe> {
                               ),
                             ],
                           ),
-                          SystemSettingsPanel(api: api, companyId: 'probe'),
+                          DocumentDesignSettings(api: api, companyId: 'probe'),
                           for (final kind in [
                             'profit-and-loss',
                             'general-ledger',
