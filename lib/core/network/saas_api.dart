@@ -1649,6 +1649,46 @@ class SaasApi implements SessionRepository {
           {bool employee = false, bool read = true}) =>
       _json('POST', '${notificationsPath(companyId, employee: employee)}/read',
           data: {'id': id, 'read': read});
+  /// One page of notifications matching [filter] (`unread`, `task`,
+  /// `payroll`, `deadline` or `overdue`), newest first. Not cached.
+  Future<Map<String, dynamic>> notificationList(String companyId,
+          {required String filter, String? cursor, bool employee = false}) =>
+      _json('GET',
+          '${notificationsPath(companyId, employee: employee)}?${Uri(queryParameters: {
+                'filter': filter,
+                if (cursor != null) 'cursor': cursor,
+              }).query}');
+
+  /// Saves the signed-in person's notification choices and quiet hours.
+  Future<Map<String, dynamic>> saveNotificationPreferences(
+          String companyId, Map<String, dynamic> prefs,
+          {bool employee = false}) =>
+      _json('PUT',
+          '${notificationsPath(companyId, employee: employee)}/preferences',
+          data: {
+            for (final key in const [
+              'assignmentEnabled',
+              'updatesEnabled',
+              'deadlineEnabled',
+              'overdueEnabled',
+              'pushEnabled',
+            ])
+              key: prefs[key] != false,
+            'quietStart': '${prefs['quietStart'] ?? ''}',
+            'quietEnd': '${prefs['quietEnd'] ?? ''}',
+          });
+
+  /// Saves the workspace notification sound (admins only). [settings] is the
+  /// current `settings` map with `sound` and `volume` changed.
+  Future<Map<String, dynamic>> saveNotificationSettings(
+          String companyId, Map<String, dynamic> settings) =>
+      _json('PUT', '${notificationsPath(companyId)}/settings', data: {
+        'expectedVersion': (settings['version'] as num?)?.toInt() ?? 0,
+        'sound': settings['sound'] ?? 'chime',
+        'volume': (settings['volume'] as num?)?.toDouble() ?? 0.65,
+        'deadlineCutoff': settings['deadlineCutoff'] ?? '23:59',
+        'dailyReminderTime': settings['dailyReminderTime'] ?? '09:00',
+      });
   Future<void> testPush(String companyId, String installationId,
       {bool employee = false}) async {
     await _json('POST', '${notificationsPath(companyId, employee: employee)}/test',

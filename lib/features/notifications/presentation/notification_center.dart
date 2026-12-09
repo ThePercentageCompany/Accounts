@@ -3,6 +3,7 @@ import 'package:tpc_invoice/core/widgets/loading.dart';
 import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
@@ -10,7 +11,10 @@ import 'package:intl/intl.dart';
 import 'package:tpc_invoice/core/network/push_device.dart';
 import 'package:tpc_invoice/core/network/saas_api.dart';
 import 'package:tpc_invoice/core/pwa/pwa_runtime.dart';
+import 'package:tpc_invoice/core/theme/app_theme.dart';
 import 'package:tpc_invoice/core/utils/business_time.dart';
+
+part 'notification_views.dart';
 
 class NotificationCenter extends StatefulWidget {
   const NotificationCenter(
@@ -50,6 +54,16 @@ class NotificationCenterState extends State<NotificationCenter>
   String? _error;
   int _generation = 0;
   Map<String, dynamic>? _snapshot;
+  /// Notification ids already shown; null until the first page loads, so
+  /// opening the app never replays old notifications.
+  Set<String>? _seenIds;
+  bool _savingSound = false, _savingPrefs = false;
+  String? _settingsFeedback;
+  String _filter = 'all';
+  List<Map<String, dynamic>> _filterItems = [];
+  String? _filterCursor, _filterError;
+  bool _filterBusy = false;
+  int _filterGeneration = 0;
   String get _path =>
       widget.api.notificationsPath(widget.companyId, employee: widget.employee);
   @override
@@ -101,6 +115,13 @@ class NotificationCenterState extends State<NotificationCenter>
       _refreshQueued = false;
       _pushBusy = false;
       _snapshot = null;
+      _seenIds = null;
+      _filter = 'all';
+      _filterItems = [];
+      _filterCursor = null;
+      _filterError = null;
+      _filterBusy = false;
+      _filterGeneration++;
       _error = null;
       _busy = false;
       unawaited(_load(force: true));
@@ -271,81 +292,120 @@ class NotificationCenterState extends State<NotificationCenter>
 
   Future<void> openSettings() async {
     unawaited(_load(force: true));
+    _settingsFeedback = null;
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      constraints: const BoxConstraints(maxWidth: 600),
+      constraints: const BoxConstraints(maxWidth: 640),
       builder: (context) => SafeArea(
         child: ValueListenableBuilder<int>(
           valueListenable: _changes,
-          builder: (context, _, _) {
-            final enabled = _registeredToken != null;
-            final status = enabled
-                ? 'Enabled on this device'
-                : _pushAvailable
-                    ? 'Off on this device'
-                    : _busy && _configuration.isEmpty
-                        ? 'Checking availability...'
-                        : _error ??
-                            (_configuration.isEmpty
-                                ? 'Refresh to check push availability.'
-                                : !_webPushSupported &&
-                                        nativePushPlatform == null
-                                    ? 'Push is unavailable here. On iPhone or iPad, add the website to your Home Screen and open it from there.'
-                                    : 'Push is unavailable. Check the workspace push configuration.');
-            return SingleChildScrollView(
-              padding: AppSpacing.page(context),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('Notification settings',
-                      style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 16),
-                  Text('Device push',
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 4),
-                  Text(status),
-                  const SizedBox(height: 12),
-                  if (enabled)
-                    FilledButton.tonalIcon(
-                      onPressed: _testing || _pushBusy ? null : _testPush,
-                      icon: const Icon(Icons.send_outlined),
-                      label: Text(_testing
-                          ? 'Queuing test...'
-                          : 'Send test notification'),
-                    )
-                  else if (_pushAvailable)
-                    FilledButton.icon(
-                      onPressed: _pushBusy
-                          ? null
-                          : () => _registerPush(requestPermission: true),
-                      icon: const Icon(Icons.notifications_active_outlined),
-                      label: Text(_pushBusy
-                          ? 'Checking device...'
-                          : 'Enable push notifications'),
-                    )
-                  else
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => _load(force: true),
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Refresh availability'),
-                    ),
-                  if (_pushFeedback != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Semantics(
-                          liveRegion: true, child: Text(_pushFeedback!)),
-                    ),
-                ],
-              ),
-            );
-          },
+          builder: (context, _, _) => _settingsView(context),
         ),
       ),
     );
+  }
+
+  // ---- Inbox filters ----------------------------------------------------
+  List<Map<String, dynamic>> get _visible =>
+      _filter == 'all' ? _items : _filterItems;
+  bool get _visibleHasMore =>
+      _filter == 'all' ? _nextCursor != null : _filterCursor != null;
+  bool get _visibleBusy => _filter == 'all' ? _busy : _filterBusy;
+
+  void _setFilter(String filter) {
+    if (filter == _filter) return;
+    _filter = filter;
+    _filterItems = [];
+    _filterCursor = null;
+    _filterError = null;
+    _filterGeneration++;
+    _filterBusy = false;
+    _notify();
+    if (filter != 'all') unawaited(_loadFilter());
+  }
+
+  /// Loads a filtered page from the server, so filters stay complete beyond
+  /// the notifications already loaded.
+  Future<void> _loadFilter({bool more = false}) async {
+    if (_filter == 'all' || (more && (_filterBusy || _filterCursor == null))) {
+      return;
+    }
+    final filter = _filter, generation = ++_filterGeneration;
+    _filterBusy = true;
+    _notify();
+    try {
+      final data = await widget.api.notificationList(widget.companyId,
+          filter: filter,
+          cursor: more ? _filterCursor : null,
+          employee: widget.employee);
+      if (!mounted || generation != _filterGeneration) return;
+      final page = [
+        for (final n in data['notifications'] as List? ?? const [])
+          Map<String, dynamic>.from(n as Map)
+      ];
+      final known = {for (final n in _filterItems) n['id']};
+      _filterItems = more
+          ? [..._filterItems, ...page.where((n) => !known.contains(n['id']))]
+          : page;
+      _filterCursor = data['nextCursor'] as String?;
+      _filterError = null;
+    } catch (error) {
+      if (!mounted || generation != _filterGeneration) return;
+      _filterError = error is SaasApiException
+          ? error.message
+          : 'Unable to load notifications. Reconnect and try again.';
+    } finally {
+      if (mounted && generation == _filterGeneration) {
+        _filterBusy = false;
+        _notify();
+      }
+    }
+  }
+
+  // ---- Preferences ------------------------------------------------------
+  Map<String, dynamic> get _prefs =>
+      Map<String, dynamic>.from(_configuration['preferences'] as Map? ??
+          const {
+            'assignmentEnabled': true,
+            'updatesEnabled': true,
+            'deadlineEnabled': true,
+            'overdueEnabled': true,
+            'pushEnabled': true,
+            'quietStart': '',
+            'quietEnd': '',
+          });
+
+  bool get _canManage => _configuration['canManageSettings'] is bool
+      ? _configuration['canManageSettings'] == true
+      : !widget.employee;
+
+  Future<void> _savePrefs(Map<String, dynamic> changes) async {
+    if (_savingPrefs) return;
+    final previous = _configuration['preferences'];
+    final next = {..._prefs, ...changes};
+    _configuration = {..._configuration, 'preferences': next};
+    _savingPrefs = true;
+    _settingsFeedback = null;
+    _notify();
+    try {
+      await widget.api.saveNotificationPreferences(widget.companyId, next,
+          employee: widget.employee);
+    } catch (error) {
+      if (!mounted) return;
+      _configuration = {..._configuration, 'preferences': previous};
+      _settingsFeedback = error is SaasApiException
+          ? error.message
+          : 'Could not save your notification choices. Retry.';
+    } finally {
+      if (mounted) {
+        _savingPrefs = false;
+        _notify();
+        unawaited(_load(force: true));
+      }
+    }
   }
 
   void _applyPage(Map<String, dynamic> data, {bool append = false}) {
@@ -360,7 +420,77 @@ class NotificationCenterState extends State<NotificationCenter>
         _items.where((n) => n['readAt'] == null).length;
     _nextCursor = data['nextCursor'] as String?;
     _configuration = data;
+    if (!append) {
+      _soundForNew(page);
+      // Keep an open filtered view in step with new and read notifications.
+      if (_filter != 'all' && _sheetOpen) unawaited(_loadFilter());
+    }
   }
+
+  Map<String, dynamic> get _soundSettings =>
+      Map<String, dynamic>.from(_configuration['settings'] as Map? ?? const {});
+  String get _sound => '${_soundSettings['sound'] ?? 'chime'}';
+  double get _volume => (_soundSettings['volume'] as num?)?.toDouble() ?? 0.65;
+
+  /// Plays the workspace sound once for each notification that arrived since
+  /// the last refresh, whichever way it arrived (realtime, polling or push).
+  void _soundForNew(Iterable<Map<String, dynamic>> page) {
+    final ids = [for (final item in page) '${item['id']}'];
+    final seen = _seenIds;
+    if (seen == null) {
+      _seenIds = ids.toSet();
+      return;
+    }
+    final fresh = [
+      for (final item in page)
+        if (item['readAt'] == null && !seen.contains('${item['id']}'))
+          '${item['id']}'
+    ];
+    seen.addAll(ids);
+    if (fresh.isNotEmpty) unawaited(_playSound(fresh.first));
+  }
+
+  Future<void> _playSound(String id) async {
+    if (_sound == 'none') return;
+    try {
+      if (kIsWeb) {
+        await _pwa.playSound(_sound, _volume, id);
+      } else if (nativePushPlatform == null || _registeredToken == null) {
+        // Phones with push on already get the system alert sound.
+        await SystemSound.play(SystemSoundType.alert);
+      }
+    } catch (_) {
+      // Sound is a courtesy; the inbox still updates.
+    }
+  }
+
+  /// Saves company-wide notification settings (admins only).
+  Future<void> _saveCompany(Map<String, dynamic> changes) async {
+    if (_savingSound) return;
+    final previous = _configuration['settings'];
+    _savingSound = true;
+    _settingsFeedback = null;
+    _configuration = {
+      ..._configuration,
+      'settings': {..._soundSettings, ...changes},
+    };
+    _notify();
+    try {
+      await widget.api
+          .saveNotificationSettings(widget.companyId, _soundSettings);
+    } catch (error) {
+      if (!mounted) return;
+      _configuration = {..._configuration, 'settings': previous};
+      _settingsFeedback = error is SaasApiException
+          ? error.message
+          : 'Could not save the company notification settings. Retry.';
+    } finally {
+      _savingSound = false;
+      _notify();
+      unawaited(_load(force: true));
+    }
+  }
+
 
   void _cacheChanged() {
     final data = widget.api.cache
@@ -417,6 +547,21 @@ class NotificationCenterState extends State<NotificationCenter>
 
   Future<void> _read(String id, bool read) async {
     final generation = _generation;
+    // Update the screen at once; the refresh below confirms it.
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final target = [..._items, ..._filterItems]
+        .where((n) => n['id'] == id)
+        .firstOrNull;
+    final flips = target != null && (target['readAt'] == null) == read;
+    for (final item in [..._items, ..._filterItems]) {
+      if (id == 'all' || item['id'] == id) item['readAt'] = read ? stamp : null;
+    }
+    if (id == 'all') {
+      if (read) _unread = 0;
+    } else if (flips) {
+      _unread = (_unread + (read ? -1 : 1)).clamp(0, 1 << 30);
+    }
+    _notify();
     try {
       await widget.api.notificationRead(widget.companyId, id,
           employee: widget.employee, read: read);
@@ -427,193 +572,6 @@ class NotificationCenterState extends State<NotificationCenter>
       _error = 'Could not update the read state. Please retry.';
       _notify();
     }
-  }
-
-  Future<void> _open({bool refresh = true}) async {
-    if (_sheetOpen || !mounted) return;
-    _sheetOpen = true;
-    if (refresh) unawaited(_load(force: true));
-    try {
-      final settings = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        showDragHandle: true,
-        constraints: const BoxConstraints(maxWidth: 680),
-        builder: (context) {
-          final theme = Theme.of(context);
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * .8,
-              child: ValueListenableBuilder<int>(
-                valueListenable: _changes,
-                builder: (context, _, _) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
-                      child: Row(children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Notifications',
-                                  style: theme.textTheme.headlineSmall),
-                              Text('$_unread unread'),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Notification settings',
-                          onPressed: () => Navigator.pop(context, true),
-                          icon: const Icon(Icons.settings_outlined),
-                        ),
-                        IconButton(
-                          tooltip: 'Close notifications',
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ]),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Wrap(children: [
-                        TextButton.icon(
-                          onPressed: _busy ? null : () => _load(force: true),
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('Refresh'),
-                        ),
-                        TextButton.icon(
-                          onPressed: _unread == 0 || _busy
-                              ? null
-                              : () => _read('all', true),
-                          icon: const Icon(Icons.done_all),
-                          label: const Text('Mark all read'),
-                        ),
-                      ]),
-                    ),
-                    if (_busy && _items.isNotEmpty)
-                      const LinearProgressIndicator(),
-                    const Divider(height: 1),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(_error!,
-                            style: TextStyle(color: theme.colorScheme.error)),
-                      ),
-                    Expanded(
-                      child: _items.isEmpty
-                          ? Center(
-                              child: _busy
-                                  ? const AppActivityIndicator()
-                                  : _error != null
-                                      ? const SizedBox.shrink()
-                                      : Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.notifications_none,
-                                                size: 40,
-                                                color: theme.colorScheme
-                                                    .onSurfaceVariant),
-                                            const SizedBox(height: 12),
-                                            Text('No notifications yet',
-                                                style: theme
-                                                    .textTheme.titleMedium),
-                                            const Text(
-                                                'Task and payroll alerts will appear here.'),
-                                          ],
-                                        ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-                              itemCount:
-                                  _items.length + (_nextCursor == null ? 0 : 1),
-                              separatorBuilder: (context, index) =>
-                                  const SizedBox(height: 4),
-                              itemBuilder: (context, index) {
-                                if (index == _items.length) {
-                                  return TextButton(
-                                    onPressed:
-                                        _busy ? null : () => _load(more: true),
-                                    child: const Text('Load more'),
-                                  );
-                                }
-                                return _notificationTile(
-                                    context, _items[index]);
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      );
-      if (settings == true && mounted) await openSettings();
-    } finally {
-      _sheetOpen = false;
-    }
-  }
-
-  Widget _notificationTile(BuildContext context, Map<String, dynamic> item) {
-    final theme = Theme.of(context);
-    final unread = item['readAt'] == null;
-    final id = item['id'] as String;
-    final task = item['taskId'];
-    final canOpenTask = task is String &&
-        task.isNotEmpty &&
-        (item['metadata'] as Map?)?['canOpenTask'] != false;
-    final timestamp = DateFormat.yMMMd().add_jm().format(
-          businessTimestamp(
-              (item['createdAt'] as num).toInt(), widget.timeZone),
-        );
-    return ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      tileColor: unread ? theme.colorScheme.primary.withAlpha(18) : null,
-      leading: Icon(
-        switch (item['type']) {
-          'task-due' || 'task-overdue' => Icons.alarm,
-          'payroll-paid' || 'payroll-due' => Icons.payments_outlined,
-          'push-test' => Icons.notifications_active_outlined,
-          _ => Icons.task_alt,
-        },
-        color: unread
-            ? theme.colorScheme.primary
-            : theme.colorScheme.onSurfaceVariant,
-      ),
-      title: Text('${item['title']}',
-          style: unread ? const TextStyle(fontWeight: FontWeight.w700) : null),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${item['body']}'),
-            const SizedBox(height: 4),
-            Text(timestamp,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-          ],
-        ),
-      ),
-      trailing: IconButton(
-        tooltip: unread ? 'Mark as read' : 'Mark as unread',
-        onPressed: () => _read(id, unread),
-        icon: Icon(unread
-            ? Icons.mark_email_read_outlined
-            : Icons.mark_email_unread_outlined),
-      ),
-      onTap: unread || canOpenTask
-          ? () {
-              if (unread) unawaited(_read(id, true));
-              if (canOpenTask) {
-                Navigator.pop(context);
-                widget.onTask(task);
-              }
-            }
-          : null,
-    );
   }
 
   @override

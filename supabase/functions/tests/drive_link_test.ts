@@ -131,3 +131,19 @@ Deno.test('a Drive link connection uploads with retention and downloads for rest
     await assertRejects(() => openDrive({ ...settings, connection_status: 'RECONNECT_REQUIRED' }, 'Acme'));
   } finally { globalThis.fetch = original; Deno.env.delete('BACKUP_TOKEN_KEY'); }
 });
+
+Deno.test('Google refusals name their cause', async () => {
+  const { failure } = await import('../_shared/google-drive.ts');
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const refuse = (status: number, body: unknown) => code(failure(Response.json(body, { status })));
+    assertEquals(await refuse(403, { error: { message: 'Google Drive API has not been used in project 123 before or it is disabled.',
+      errors: [{ reason: 'accessNotConfigured' }], details: [{ reason: 'SERVICE_DISABLED' }] } }), 'DRIVE_API_DISABLED');
+    assertEquals(await refuse(403, { error: { errors: [{ reason: 'insufficientPermissions' }] } }), 'DRIVE_AUTH_REVOKED');
+    assertEquals(await refuse(403, { error: { errors: [{ reason: 'storageQuotaExceeded' }] } }), 'DRIVE_QUOTA_EXCEEDED');
+    assertEquals(await refuse(401, {}), 'DRIVE_AUTH_REVOKED');
+    assertEquals(await refuse(503, {}), 'DRIVE_UNAVAILABLE');
+    assertEquals(await refuse(400, { error: { message: 'Bad request' } }), 'DRIVE_UPLOAD_FAILED');
+  } finally { console.error = error; }
+});

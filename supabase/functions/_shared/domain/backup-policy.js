@@ -10,6 +10,7 @@ export const MAX_DOCUMENT_BYTES = 80 * 1024 * 1024;
 const MESSAGES = {
   DRIVE_AUTH_REVOKED: 'Google Drive access was removed or expired. Reconnect Google Drive.',
   DRIVE_QUOTA_EXCEEDED: 'Google Drive is full. Free up space, then back up again.',
+  DRIVE_API_DISABLED: 'The Google Drive API is turned off in your Google Cloud project. Turn it on (APIs & Services → Library → Google Drive API → Enable), wait 2 minutes, then back up again.',
   DRIVE_UPLOAD_FAILED: 'Google Drive rejected the upload. Try again later.',
   DRIVE_UNAVAILABLE: 'Google Drive could not be reached. The backup will retry.',
   DRIVE_NOT_CONNECTED: 'Connect Google Drive before backing up.',

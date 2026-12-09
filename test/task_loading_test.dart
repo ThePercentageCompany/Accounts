@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tpc_invoice/core/cache/cache_store.dart';
 import 'package:tpc_invoice/core/cache/read_cache.dart';
@@ -268,6 +269,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Initial task'), findsOneWidget);
     expect(find.text('Loading tasks…'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await api.updates.close();
+    api.cache.dispose();
+  });
+
+  testWidgets('a sound plays once for each new notification, never for old ones',
+      (tester) async {
+    final sounds = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform, (call) async {
+      if (call.method == 'SystemSound.play') sounds.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    Map<String, dynamic> notice(String id, {bool read = false}) => {
+          'id': id,
+          'title': 'Notice $id',
+          'body': 'Body',
+          'createdAt': '2026-12-09T08:00:00Z',
+          'readAt': read ? '2026-12-09T08:01:00Z' : null,
+        };
+    final api = _TaskApi()..notices = [notice('old')];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+      appBar: AppBar(actions: [
+        NotificationCenter(
+            api: api, companyId: 'c' * 43, employee: true, onTask: (_) {})
+      ]),
+    )));
+    await tester.pumpAndSettle();
+    expect(sounds, isEmpty, reason: 'Opening the app does not replay old alerts.');
+
+    api.notices = [notice('new'), notice('old')];
+    api.cache.invalidate((path) => path.endsWith('/notifications'));
+    await tester.pumpAndSettle();
+    expect(sounds, ['SystemSoundType.alert']);
+
+    api.cache.invalidate((path) => path.endsWith('/notifications'));
+    await tester.pumpAndSettle();
+    expect(sounds.length, 1, reason: 'Each notification sounds once.');
+
+    api.notices = [notice('read', read: true), ...api.notices];
+    api.cache.invalidate((path) => path.endsWith('/notifications'));
+    await tester.pumpAndSettle();
+    expect(sounds.length, 1, reason: 'Already-read notifications are silent.');
     await tester.pumpWidget(const SizedBox());
     await api.updates.close();
     api.cache.dispose();

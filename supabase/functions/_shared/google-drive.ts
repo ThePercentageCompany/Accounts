@@ -105,10 +105,20 @@ export async function revokeToken(token: string) {
   catch { /* The stored token is deleted regardless. */ }
 }
 
-async function failure(response: Response): Promise<never> {
+export async function failure(response: Response): Promise<never> {
   const result = await response.json().catch(() => ({}));
-  const reasons = (result.error?.errors ?? []).map((e: any) => e.reason);
+  const reasons: string[] = [...(result.error?.errors ?? []).map((e: any) => e.reason),
+    ...(result.error?.details ?? []).map((d: any) => d.reason)].filter(Boolean);
+  const message = String(result.error?.message ?? '').slice(0, 300);
+  // Google's reason is the only clue to an unexpected refusal; it never contains tokens.
+  console.error('Google Drive refused a backup request', JSON.stringify({ status: response.status, reasons, message }));
   if (response.status === 401) throw new DriveError('DRIVE_AUTH_REVOKED');
+  if (reasons.some(r => ['accessNotConfigured', 'SERVICE_DISABLED'].includes(r)) || /has not been used in project|is disabled/i.test(message)) {
+    throw new DriveError('DRIVE_API_DISABLED');
+  }
+  if (reasons.some(r => ['insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT', 'insufficientScopes'].includes(r))) {
+    throw new DriveError('DRIVE_AUTH_REVOKED');
+  }
   if (reasons.includes('storageQuotaExceeded') || reasons.includes('quotaExceeded')) throw new DriveError('DRIVE_QUOTA_EXCEEDED');
   if (response.status === 429 || response.status >= 500) throw new DriveError('DRIVE_UNAVAILABLE');
   throw new DriveError('DRIVE_UPLOAD_FAILED');
@@ -137,7 +147,10 @@ export async function uploadFile(token: string, folderId: string, name: string, 
       description: 'TPC Accounts company backup', appProperties: { tpcBackup: '1', tpcCompany: companyId } }) });
   if (!session.ok) await failure(session);
   const location = session.headers.get('Location');
-  if (!location?.startsWith('https://www.googleapis.com/')) throw new DriveError('DRIVE_UPLOAD_FAILED');
+  if (!location || !/^https:\/\/[a-z0-9.-]+\.googleapis\.com\//.test(location)) {
+    console.error('Google Drive returned no upload session', JSON.stringify({ status: session.status, location: location?.slice(0, 80) ?? null }));
+    throw new DriveError('DRIVE_UPLOAD_FAILED');
+  }
   const response = await google(location, { method: 'PUT', headers: { 'Content-Type': 'application/zip' }, body: data });
   if (!response.ok) await failure(response);
   return (await response.json()).id as string;

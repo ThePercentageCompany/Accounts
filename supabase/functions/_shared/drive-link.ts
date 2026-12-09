@@ -146,6 +146,7 @@ export async function callScript(url: string, secret: string, body: Record<strin
   if (error === 'NOT_FOUND') throw new DriveError('RESTORE_FILE_MISSING');
   if (/quota|storage|limit exceeded/i.test(error)) throw new DriveError('DRIVE_QUOTA_EXCEEDED');
   if (/authoriz|permission|access denied/i.test(error)) throw new DriveError('DRIVE_LINK_BROKEN');
+  console.error('Drive link script reported an error', JSON.stringify({ error: error.slice(0, 300) }));
   throw new DriveError('DRIVE_UPLOAD_FAILED');
 }
 

@@ -7,6 +7,25 @@
   const installation = saved('tpc-push-installation') || crypto.randomUUID().replaceAll('-', '');
   store('tpc-push-installation', installation);
   const notify = () => window.dispatchEvent(new Event('tpc-pwa-change'));
+  // Browsers only allow sound after the person interacts with the page, so the
+  // first tap, click or key press anywhere unlocks notification sounds for
+  // everyone, with no setting to find.
+  async function unlockSound() {
+    try {
+      audio ||= new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state !== 'running') await audio.resume();
+      optedIn = audio.state === 'running';
+    } catch (_) { return; }
+    if (optedIn) {
+      ['pointerdown', 'keydown', 'touchend'].forEach(type => window.removeEventListener(type, unlockSound, true));
+      notify();
+    }
+  }
+  ['pointerdown', 'keydown', 'touchend'].forEach(type => window.addEventListener(type, unlockSound, {capture: true, passive: true}));
+  // Mobile browsers suspend audio in the background; resume on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && optedIn && audio?.state === 'suspended') audio.resume().catch(() => {});
+  });
   async function prepare(config) {
     if (messaging) return messaging;
     modules ||= Promise.all([import(`https://www.gstatic.com/firebasejs/${sdk}/firebase-app.js`),
@@ -25,13 +44,13 @@
   window.tpcNotifications = {
     installation: () => installation,
     enabled: () => saved('tpc-push-enabled') === 'true',
-    enableSound: async () => {
-      audio ||= new (window.AudioContext || window.webkitAudioContext)();
-      await audio.resume(); optedIn = true; store('tpc-sound-enabled', 'true');
-    },
+    enableSound: unlockSound,
     soundEnabled: () => optedIn && audio?.state === 'running',
     play: async (sound, volume, id) => {
       if (!optedIn || audio?.state !== 'running' || sound === 'none') return;
+      // A hidden page with push on already gets a system alert with sound.
+      if (id !== 'preview' && document.visibilityState === 'hidden' && saved('tpc-push-enabled') === 'true' &&
+          'Notification' in window && Notification.permission === 'granted') return;
       const key = 'tpc-sound-event:' + id;
       if (id !== 'preview' && saved(key)) return;
       if (id !== 'preview') store(key, String(Date.now()));
@@ -133,7 +152,7 @@
       const registration = await window.tpcPwa?.readyRegistration?.();
       const subscription = await registration?.pushManager?.getSubscription();
       if (subscription) await subscription.unsubscribe();
-      optedIn = false; notify();
+      notify();
     },
   };
 })();
